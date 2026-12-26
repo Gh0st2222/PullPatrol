@@ -84,7 +84,7 @@
     {:else if tab === 'review' && r}<Opinion {r} look={r.state === 'running' ? 'running' : 'fresh'} {jump} work />{#if r.error}<p class="bad select">{r.error}</p>{/if}
     {:else}
       {#if log?.plan.length}<ul class="plan">{#each log.plan as p}<li class={p.status}><i></i>{p.text}</li>{/each}</ul>{/if}
-      {#if log}<Steps entries={log.entries} running={log.running} text={log.text} />{/if}
+      {#if log}<Steps entries={log.entries} running={log.running} text={log.text} dir={w.dir} />{/if}
       {#if busy}<p class="faint pulse" role="status">{stageName[w.stage]}</p>{:else if !log}<p class="faint">There are no steps yet.</p>{/if}
     {/if}
   </div>

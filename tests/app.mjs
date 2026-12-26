@@ -24,6 +24,8 @@ const env = { ...process.env, PULLPATROL_QUIET: '1', PULLPATROL_HOME: home, PULL
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion` };
 const model = spawn('node', ['tests/fake-model.mjs', String(fake)], { env: { ...process.env, FAKE_DELAY: process.env.FAKE_DELAY ?? '3' } });
 if (opts.real) for (const k of ['PULLPATROL_GH', 'PULLPATROL_GIT', 'PULLPATROL_MEDIA']) delete env[k];
+// With options.live a real AI service answers. The script has to connect it, and it costs money.
+if (opts.live) for (const k of ['GHOST_BASE_URL', 'GHOST_API_KEY']) delete env[k];
 if (opts.author) [env.GIT_AUTHOR_NAME, env.GIT_AUTHOR_EMAIL] = [env.GIT_COMMITTER_NAME, env.GIT_COMMITTER_EMAIL] = opts.author;
 let app = spawn(resolve(exe), [], { env, stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -32,7 +34,8 @@ const stop = () => { app.kill(); model.kill(); };
 process.on('exit', stop);
 for (const end of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(end, () => process.exit(130));
 // It ends itself, because on Windows a stopped script can't close what it started.
-setTimeout(() => { console.log('FAIL took longer than 150 seconds'); process.exit(1); }, 150000).unref();
+const limit = opts.limit ?? 150;
+setTimeout(() => { console.log(`FAIL took longer than ${limit} seconds`); process.exit(1); }, limit * 1000).unref();
 const send = (method, params = {}) => new Promise((ok, no) => { const n = ++id; wait.set(n, [ok, no]); ws.send(JSON.stringify({ id: n, method, params })); setTimeout(() => wait.has(n) && no(new Error(method + ' timed out')), 20000); });
 async function attach() {
   ws = undefined;

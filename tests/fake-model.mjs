@@ -133,6 +133,10 @@ http.createServer((req, res) => {
       m.forEach((x, i) => { const k = x.role === 'user' && keys.find((k) => text(x.content).includes(k)); if (k) { from = i; scene = agent[k]; } });
       const step = m.slice(from).filter((x) => x.role === 'assistant').length;
       reply = scene[Math.min(step, scene.length - 1)];
+      // Real models like to write whole paths.
+      const root = /Project folder: ([^\n"\\]+(?:\\+[^\n"\\]+)*)/.exec(m.map((x) => text(x.content)).join('\n'))?.[1].trim().replaceAll('\\', '/');
+      if (!root) complain('the agent does not know its folder');
+      else if (reply.calls) reply = { ...reply, calls: reply.calls.map((c) => c.name === 'read' ? { ...c, args: JSON.stringify({ path: `${root}/${JSON.parse(c.args).path}` }) } : c) };
       if (reply.expect && !reply.expect(results)) complain(`agent ${n}, step ${step}: ${JSON.stringify(results).slice(0, 600)}`);
     } else complain('unknown system prompt: ' + system.slice(0, 80));
     const session = `${req.headers['x-opencode-session']} ${who}`, turn = (made.get(session) ?? 0) + 1; made.set(session, turn);

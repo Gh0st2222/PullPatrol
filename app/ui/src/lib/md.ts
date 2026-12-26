@@ -10,7 +10,7 @@ hljs.registerLanguage('dockerfile', dockerfile);
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /** Plain text, except that `code` looks like code. */
-export const inline = (s: string) => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>');
+export const inline = (s: string) => esc(s).replace(/`((?:\\`|[^`\n])+)`/g, (_, c) => `<code>${c.replaceAll('\\`', '`')}</code>`);
 
 export function highlight(code: string, lang?: string): string {
   try {

@@ -529,7 +529,8 @@ impl Patrol {
                 w.error.clear();
             })?;
             self.wait_for_agent(&w, std::mem::take(&mut message), cancel).await?;
-            if let Err(e) = commit(&w).await {
+            // Read again: the title comes from the report that was just written.
+            if let Err(e) = commit(&self.work(id)?).await {
                 // Usually a hook of the project that found something. The agent can repair that, once.
                 ensure!(!refused, "The changes couldn't be committed. {e}");
                 refused = true;

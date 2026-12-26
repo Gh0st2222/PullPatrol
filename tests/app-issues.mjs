@@ -21,6 +21,7 @@ export default async (t) => {
   t.check('the reviewers sent it back once, and then it passed', await t.js("[...document.querySelectorAll('.item.on .lamps svg')].every(s => s.classList.contains('pass'))"));
   t.check('lists what ran, with the failing test first', await t.js("[...document.querySelectorAll('section li b')].map(b => b.innerText).join('')") === '✕✓✓', await t.js("[...document.querySelectorAll('section li b')].map(b => b.innerText).join('')"));
   await t.click('Steps', '.tabs button'); await t.sleep(300); await t.shot('39-steps');
+  t.check('shows short paths', await t.has('src/format.js') && !(await t.has('/.pullpatrol/')));
   t.check('shows what was sent back', await t.has('From PullPatrol'));
   await t.click('Changes', '.tabs button'); await t.sees('% 24'); await t.shot('40-files'); await t.click('Review', '.tabs button'); await t.sees('The reviewers would take this');
   await t.js("document.querySelector('.detail form input').focus()"); await t.type('Say in the changelog what it was before.'); await t.key('Enter');
@@ -30,7 +31,7 @@ export default async (t) => {
   const p = t.posted().find((x) => /pulls$/.test(x.path));
   t.check('opens the pull request with report and issue', p?.input.title === 'Show midnight as 00:00' && /Closes #21/.test(p.input.body) && p.input.head.includes('patrol/issue-21'), JSON.stringify(p));
   const { execFileSync } = await import('node:child_process'); const refs = execFileSync('git', ['--git-dir', t.world.bare, 'for-each-ref', '--format=%(refname) %(subject)'], { encoding: 'utf8' });
-  t.check('the branch is pushed', /patrol\/issue-21/.test(refs), refs);
+  t.check('the branch is pushed', /patrol\/issue-21\S* Show midnight as 00:00/.test(refs), refs);
   await t.click('Show heights in feet', '.item .open'); await t.click('Throw away', '.detail > footer .btn'); await t.sees('deleted for good'); await t.shot('43-discard'); await t.click('Throw away', '.sheet .btn'); await t.until("document.querySelectorAll('.rows .item').length === 1");
   t.check('its folder is gone', (await import('node:fs')).readdirSync(`${t.home}/work`).length === 1);
 };

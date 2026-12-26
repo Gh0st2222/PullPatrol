@@ -1,10 +1,10 @@
 <script lang="ts">
   import { render } from '../lib/md';
-  import { args, label } from '../lib/steps';
+  import { args, label, short } from '../lib/steps';
   import type { Entry } from '../lib/types';
   import Icon from './Icon.svelte';
   /** What an agent did, step by step. Each step opens to show what came out of it. */
-  let { entries, running, text }: { entries: Entry[]; running: { call: string; name: string; args: any } | null; text: string } = $props();
+  let { entries, running, text, dir }: { dir: string; entries: Entry[]; running: { call: string; name: string; args: any } | null; text: string } = $props();
   const results = $derived(new Map(entries.filter((e) => e.type === 'tool').map((e) => [e.call_id!, e])));
   let open = $state<Record<string, boolean>>({});
   const clip = (s: string) => (s.length > 6000 ? `${s.slice(0, 3000)}\n\n[…]\n\n${s.slice(-3000)}` : s);
@@ -20,7 +20,7 @@
     {:else if e.type === 'assistant'}
       {#if e.text?.trim() && e.calls?.length}<div class="md">{@html render(e.text)}</div>{/if}
       {#each e.calls ?? [] as c (c.id)}
-        {@const r = results.get(c.id)}{@const a = args(c)}{@const l = label(c.name, a, r, !r)}
+        {@const r = results.get(c.id)}{@const a = args(c)}{@const l = label(c.name, a.path ? { ...a, path: short(a.path, dir) } : a, r, !r)}
         {#if r || running?.call === c.id}
           <div class="step" class:bad={r && !r.ok}>
             <button aria-expanded={!!open[c.id]} disabled={!r} onclick={() => (open[c.id] = !open[c.id])}><Icon name={l.icon} size={14} /><span class="cut" class:pulse={!r}>{l.verb} <span class="mono">{l.what}</span></span>{#if r && !r.ok}<small>{r.view?.exit ? `exit code ${r.view.exit}` : 'failed'}</small>{/if}</button>
