@@ -1,0 +1,14 @@
+[package]
+name = "patrol-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "patrol"
+path = "src/main.rs"
+
+[dependencies]
+patrol-core = { path = "../patrol-core" }
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

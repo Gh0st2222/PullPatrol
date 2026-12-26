@@ -1,0 +1,83 @@
+<script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
+  import { onMount } from 'svelte';
+  import { app } from './lib/store.svelte';
+  import AgentView from './parts/AgentView.svelte';
+  import Claim from './parts/Claim.svelte';
+  import IssueView from './parts/IssueView.svelte';
+  import List from './parts/List.svelte';
+  import PullView from './parts/PullView.svelte';
+  import Rail from './parts/Rail.svelte';
+  import Repos from './parts/Repos.svelte';
+  import Settings from './parts/Settings.svelte';
+  import Titlebar from './parts/Titlebar.svelte';
+  import Viewer from './parts/Viewer.svelte';
+  import Welcome from './parts/Welcome.svelte';
+
+  onMount(() => { app.start().finally(() => requestAnimationFrame(() => invoke('ready'))); });
+
+  /** Links lead to the browser, pictures into the viewer. */
+  function click(e: MouseEvent) {
+    const a = (e.target as HTMLElement).closest?.('a');
+    if (!a) return;
+    e.preventDefault();
+    const to = a.getAttribute('href') ?? '';
+    if (a.querySelector('img[data-url]')) return;
+    const own = to.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)$/);
+    if (own && own[1].toLowerCase() === app.name.toLowerCase()) {
+      const kind = own[2] === 'pull' ? 'pulls' : 'issues';
+      app.go(kind);
+      return void (kind === 'pulls' ? app.openPull(+own[3]) : app.openIssue(+own[3]));
+    }
+    if (/^https?:/.test(to)) app.link(to);
+  }
+  function key(e: KeyboardEvent) {
+    const at = e.target as HTMLElement;
+    // A button that was switched off loses the focus. The dialog around it still has to hear Escape.
+    if (e.key === 'Escape' && at === document.body) return void [...document.querySelectorAll('[role=dialog]')].at(-1)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    if (e.ctrlKey && e.key === ',') return void (app.sheet = 'settings');
+    if (e.ctrlKey && e.key.toLowerCase() === 'r' || e.key === 'F5') { e.preventDefault(); return void (app.name && app.reload()); }
+    if (e.ctrlKey || e.altKey || e.metaKey || app.sheet || app.gallery || document.querySelector('[role=dialog]') || /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(at.tagName)) return;
+    if (e.key === '1' || e.key === '2' || e.key === '3') app.go((['pulls', 'issues', 'agents'] as const)[+e.key - 1]);
+    if (e.key === '/') { e.preventDefault(); document.querySelector<HTMLInputElement>('#find')?.focus(); }
+  }
+</script>
+
+<svelte:window onclick={click} onauxclick={(e) => e.preventDefault()} onkeydown={key} oncontextmenu={(e) => { if (!(e.target as HTMLElement).closest('.select, input, textarea')) e.preventDefault(); }} />
+
+<div class="shell">
+  <Titlebar />
+  {#if app.booted}
+    {#if !app.ready && app.sheet !== 'settings'}
+      <Welcome />
+    {:else}
+      <main>
+        <Rail />
+        <List />
+        <section class="detail" aria-label="Details">
+          {#if app.view === 'pulls'}<PullView />{:else if app.view === 'issues'}<IssueView />{:else}<AgentView />{/if}
+        </section>
+      </main>
+    {/if}
+  {/if}
+</div>
+
+{#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{/if}
+{#if app.gallery}<Viewer />{/if}
+{#if app.closing}
+  <div class="back"><div class="sheet" role="dialog" aria-label="Close PullPatrol" style="width: 440px">
+    <h2>Work is still going on</h2>
+    <p class="soft" style="margin: 8px 0 18px">{app.closing === 1 ? 'A review or an agent is' : `${app.closing} reviews and agents are`} still running. If you close now, they stop. An agent's files stay, and you can let it go on later.</p>
+    <div class="acts"><button class="btn main" onclick={() => (app.closing = 0)}>Keep going</button><button class="btn" onclick={() => app.do('quit')}>Stop and close</button></div>
+  </div></div>
+{/if}
+{#if app.toast}<div class="toast" class:bad={app.toast.bad} role="status"><span class="select">{app.toast.text}</span><button class="icon" aria-label="Dismiss" onclick={() => (app.toast = null)}>×</button></div>{/if}
+
+<style>
+  .shell { height: 100%; display: flex; flex-direction: column; background: var(--side); }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 204px minmax(300px, 384px) minmax(0, 1fr); }
+  .detail { min-width: 0; min-height: 0; background: var(--bg); border-left: 1px solid var(--line); border-top: 1px solid var(--line); display: flex; flex-direction: column; }
+  .toast { position: fixed; z-index: 80; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(640px, 90vw); display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+  .toast.bad { border-color: var(--bad); color: var(--text); }
+  @media (max-width: 1080px) { main { grid-template-columns: 56px minmax(260px, 320px) minmax(0, 1fr); } }
+</style>

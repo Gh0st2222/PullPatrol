@@ -1,0 +1,104 @@
+<script lang="ts">
+  import type { Review } from '../lib/types';
+  import { ago, axisAsk, axisName, choiceName, many, model, money, took, type Look } from '../lib/words';
+  import { inline } from '../lib/md';
+  import Icon from './Icon.svelte';
+  import Lamps from './Lamps.svelte';
+  /** What the reviewers and the lead found, in the order someone needs it: the advice, the three answers, the change in words, the findings. */
+  let { r, look, jump, work = false }: { r: Review; look: Look; jump: (path: string, line: number) => void; work?: boolean } = $props();
+  const standing = $derived(r.findings.filter((f) => f.status !== 'dropped'));
+  const dropped = $derived(r.findings.filter((f) => f.status === 'dropped'));
+  const weight = { blocker: ['bad', 'Has to be fixed'], warning: ['mid', 'Should be fixed'], note: ['soft', 'Good to know'] } as const;
+  const tone = $derived(r.verdict?.choice === 'approve' ? 'ok' : r.verdict?.choice === 'comment' ? 'mid' : 'bad');
+  const says = $derived(!r.verdict ? '' : work ? { approve: 'The reviewers would take this', request_changes: 'The reviewers want changes', comment: 'The reviewers have a question', decline: 'The reviewers wouldn’t take this' }[r.verdict.choice] : { approve: 'The AI would approve this', request_changes: 'The AI would ask for changes', comment: 'The AI would ask a question first', decline: 'The AI would decline this' }[r.verdict.choice]);
+  let whole = $state(false);
+</script>
+
+{#if r.verdict}
+  <div class="verdict {tone}" class:old={look === 'old'}>
+    <h2>{says}</h2>
+    <p>{@html inline(r.verdict.why)}</p>
+    {#if r.verdict.held}<p class="held">{r.verdict.held}</p>{/if}
+    {#if look === 'old'}<p class="held"><b>There are newer commits.</b> This is about an older version of the change.</p>{/if}
+  </div>
+{/if}
+
+<div class="axes">
+  {#each r.axes as a (a.id)}
+    <div class="axis">
+      <div class="name"><Lamps items={[a]} look={r.state === 'running' && !a.grade ? 'running' : a.grade ? (look === 'old' ? 'old' : 'fresh') : 'none'} size={18} /><b>{axisName[a.id]}</b></div>
+      {#if a.state === 'running'}<p class="soft">{axisAsk[a.id]}</p><p class="faint step cut" title={a.step}>{a.step || 'Reading the change'}</p>
+      {:else if a.state === 'waiting'}<p class="soft">{axisAsk[a.id]}</p><p class="faint">Starts in a moment</p>
+      {:else if a.state === 'done'}<p>{@html inline(a.headline)}</p>
+        {#if a.checked.length}<details><summary>What was looked at</summary><ul>{#each a.checked as c}<li>{@html inline(c)}</li>{/each}</ul></details>{/if}
+      {:else}<p class="soft">{a.error || 'No answer'}</p>{/if}
+    </div>
+  {/each}
+</div>
+{#if r.state === 'running'}<p class="faint now pulse" role="status">{r.step}</p>{/if}
+
+{#if r.brief}
+  <section>
+    <h3>What this does</h3>
+    <p class="big select">{@html inline(r.brief.summary)}</p>
+    <div class="moves">
+      {#each [['adds', '+', 'Adds', 'ok'], ['changes', '~', 'Changes', 'mid'], ['removes', '−', 'Removes', 'bad']] as [k, sign, name, hue]}
+        {@const l = r.brief[k as 'adds']}
+        {#if l.length}<div><h4><i class={hue} aria-hidden="true">{sign}</i>{name}</h4><ul class="select">{#each l as x}<li>{@html inline(x)}</li>{/each}</ul></div>{/if}
+      {/each}
+    </div>
+    {#if r.brief.impact}<p class="select"><b>Who will notice:</b> {@html inline(r.brief.impact)}</p>{/if}
+    {#if r.brief.mismatch}<p class="select mis"><Icon name="warn" size={14} /><span><b>The description and the code disagree:</b> {@html inline(r.brief.mismatch)}</span></p>{/if}
+    {#if r.brief.try_it.length}<details><summary>How to try it yourself</summary><ol class="select">{#each r.brief.try_it as x}<li>{@html inline(x)}</li>{/each}</ol></details>{/if}
+  </section>
+{/if}
+
+{#if r.findings.length && r.state !== 'running'}
+  <section>
+    <h3>{standing.length ? many(standing.length, 'finding') : 'Nothing left after checking'}</h3>
+    {#each standing as f (f.id)}
+      <article>
+        <div class="line"><span class="kind {weight[f.weight][0]}">{weight[f.weight][1]}</span><span class="faint">{axisName[f.axis]}</span>{#if f.status === 'unsure'}<span class="faint" title={f.why}>Not certain</span>{/if}</div>
+        <h4 class="select">{@html inline(f.title)}</h4>
+        <p class="select">{@html inline(f.explain)}</p>
+        {#if f.fix}<p class="select soft">{@html inline(f.fix)}</p>{/if}
+        {#if f.path}<button class="path" onclick={() => jump(f.path, f.line)}>{f.path}{f.line ? `:${f.line}` : ''}</button>{/if}
+      </article>
+    {/each}
+    {#if dropped.length}
+      <button class="fold" aria-expanded={whole} onclick={() => (whole = !whole)}><Icon name={whole ? 'down' : 'right'} size={12} />{many(dropped.length, 'suspicion')} turned out to be wrong</button>
+      {#if whole}{#each dropped as f (f.id)}<article class="gone"><h4 class="select">{@html inline(f.title)}</h4><p class="select">{@html inline(f.why)}</p></article>{/each}{/if}
+    {/if}
+  </section>
+{/if}
+
+{#if r.unread.length && r.state === 'done'}
+  <p class="soft note"><b>{many(r.unread.length, 'file')} not read by a reviewer:</b> {r.unread.slice(0, 6).join(', ')}{r.unread.length > 6 ? ` and ${r.unread.length - 6} more` : ''}</p>
+{/if}
+{#if r.state === 'done'}
+  <p class="faint foot">Reviewed {ago(r.finished)} by {model(r.model)} in {took(r.started, r.finished)}{money(r.usage.cost) ? `, for ${money(r.usage.cost)}` : ''}. {r.rules.length ? `It followed ${r.rules.map((x) => x.path).join(', ')}.` : 'This repository has no written rules.'}</p>
+{/if}
+
+<style>
+  .verdict { padding: 14px 17px 15px; border-radius: 11px; margin-bottom: 14px; } .verdict h2 { font-size: 1.22em; } .verdict p { margin-top: 3px; }
+  .verdict.ok { background: var(--ok-wash); } .verdict.mid { background: var(--mid-wash); } .verdict.bad { background: var(--bad-wash); }
+  .verdict.ok, .verdict.mid, .verdict.bad { color: var(--text); } .verdict.old { background: var(--raise); }
+  .verdict .held { color: var(--soft); }
+  .axes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 11px; margin-bottom: 22px; }
+  .axis { padding: 13px 16px 14px; min-width: 0; } .axis + .axis { border-left: 1px solid var(--line); }
+  .name { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; font-size: 1.05em; }
+  .axis p { line-height: 1.45; } .step { font-size: 0.93em; }
+  .now { margin: -12px 0 20px; font-size: 0.93em; }
+  section { margin-bottom: 24px; } h3 { font-size: 1.08em; margin-bottom: 8px; }
+  .big { font-size: 1.1em; line-height: 1.5; margin-bottom: 13px; max-width: 74ch; }
+  .moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 24px; margin-bottom: 13px; }
+  h4 { margin: 0; font-weight: 600; } .moves h4 { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; } .moves i { font: 700 1.05em var(--mono); width: 11px; }
+  ul, ol { margin: 0; padding-left: 18px; } li { margin: 2px 0; } li::marker { color: var(--faint); }
+  details { margin-top: 9px; } summary { color: var(--soft); cursor: pointer; } summary:hover { color: var(--text); } details ul, details ol { margin-top: 5px; color: var(--soft); }
+  .mis { display: flex; gap: 8px; margin-top: 9px; } .mis :global(svg) { color: var(--mid); margin-top: 4px; flex: none; }
+  article { padding: 12px 0 13px; border-top: 1px solid var(--line); max-width: 82ch; } article h4 { font-size: 1.04em; margin: 2px 0; } article p { margin-bottom: 3px; }
+  .line { display: flex; gap: 11px; font-size: 0.92em; } .kind { font-weight: 600; }
+  .gone { color: var(--faint); } .fold { display: flex; align-items: center; gap: 6px; color: var(--faint); padding: 6px 0; } .fold:hover { color: var(--text); }
+  .note { margin-bottom: 10px; overflow-wrap: anywhere; } .foot { font-size: 0.93em; margin-bottom: 22px; }
+  @container detail (max-width: 620px) { .axes { grid-template-columns: 1fr; } .axis + .axis { border-left: 0; border-top: 1px solid var(--line); } }
+</style>

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PullPatrol",
+  "version": "0.1.0",
+  "identifier": "app.pullpatrol",
+  "build": { "frontendDist": "../ui/dist", "devUrl": null, "beforeBuildCommand": { "script": "npm run build", "cwd": "../ui" } },
+  "app": {
+    "windows": [
+      { "label": "main", "title": "PullPatrol", "width": 1440, "height": 900, "minWidth": 720, "minHeight": 520, "decorations": false, "shadow": true, "center": true, "visible": false }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: http://pp.localhost; media-src http://pp.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Gh0st2222",
+    "copyright": "Copyright 2026 Gh0st2222",
+    "category": "DeveloperTool",
+    "shortDescription": "Looks after pull requests and issues",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "windows": { "nsis": { "installMode": "currentUser" }, "webviewInstallMode": { "type": "downloadBootstrapper" } }
+  }
+}

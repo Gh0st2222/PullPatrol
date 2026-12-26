@@ -1,0 +1,21 @@
+[package]
+name = "patrol-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ghost-core = { path = "../ghost-core" }
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
