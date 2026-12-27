@@ -6,6 +6,7 @@
   import AgentView from './parts/AgentView.svelte';
   import Claim from './parts/Claim.svelte';
   import Icon from './parts/Icon.svelte';
+  import Legend from './parts/Legend.svelte';
   import IssueView from './parts/IssueView.svelte';
   import List from './parts/List.svelte';
   import PullView from './parts/PullView.svelte';
@@ -48,6 +49,7 @@
     if (e.ctrlKey || e.altKey || e.metaKey || app.sheet || app.gallery || document.querySelector('[role=dialog]') || /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(at.tagName)) return;
     if (e.key === '1' || e.key === '2' || e.key === '3') app.go((['pulls', 'issues', 'agents'] as const)[+e.key - 1]);
     if (e.key === 'i') app.go('inbox');
+    if (e.key === '?') app.sheet = 'legend';
     if (e.key === '/') { e.preventDefault(); document.querySelector<HTMLInputElement>('#find')?.focus(); }
   }
 </script>
@@ -72,7 +74,8 @@
   {/if}
 </div>
 
-{#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{:else if app.sheet === 'update'}<Update />{/if}
+{#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{:else if app.sheet === 'update'}<Update />
+{:else if app.sheet === 'legend'}<Sheet label="What the signs mean" close={() => (app.sheet = null)} width={470}><h2 style="margin-bottom: 16px">What the signs mean</h2><Legend kind={app.view === 'issues' ? 'issues' : 'pulls'} /><div class="acts" style="margin-top: 20px"><button class="btn" onclick={() => (app.sheet = null)}>Close</button></div></Sheet>{/if}
 {#if app.gallery}<Viewer />{/if}
 {#if app.closing}
   <Sheet label="Close PullPatrol" close={() => (app.closing = 0)} width={440}>

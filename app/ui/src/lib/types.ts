@@ -4,12 +4,15 @@ export type Choice = 'approve' | 'request_changes' | 'comment' | 'decline';
 export type Weight = 'note' | 'warning' | 'blocker';
 export interface Label { name: string; color: string }
 export interface Repo { name: string; about: string; private: boolean; branch: string; permission: string; viewer: string; merges: string[]; labels: Label[] }
-export interface Pull { number: number; title: string; url: string; state: string; draft: boolean; author: string; avatar: string; newcomer: boolean; mine: boolean; branch: string; base: string; head: string; decision: string; conflicts: boolean; checks: string; added: number; removed: number; files: number; comments: number; labels: Label[]; created: string; updated: string; fork: boolean; asked: boolean; reviewed: string }
-export interface Issue { number: number; title: string; url: string; state: string; author: string; avatar: string; mine: boolean; labels: Label[]; assignees: string[]; comments: number; votes: number; pulls: number[]; created: string; updated: string }
+export interface Pull { number: number; title: string; url: string; state: string; draft: boolean; author: string; avatar: string; newcomer: boolean; mine: boolean; branch: string; base: string; head: string; decision: string; conflicts: boolean; checks: string; added: number; removed: number; files: number; comments: number; labels: Label[]; created: string; updated: string; fork: boolean; asked: boolean; reviewed: string; my_word: string; my_word_at: string; opinions: Word[]; recent: Commit[]; last_by: string; last_at: string }
+/** Somebody's decision about a pull request, and the commit it was about. */
+export interface Word { by: string; what: string; at: string; head: string }
+export interface Commit { sha: string; at: string; title: string; by: string }
+export interface Issue { number: number; title: string; url: string; state: string; author: string; avatar: string; mine: boolean; labels: Label[]; assignees: string[]; comments: number; votes: number; pulls: number[]; created: string; updated: string; last_by: string; last_role: string }
 export interface Page<T> { items: T[]; next: string | null; total: number }
 export interface Said { author: string; avatar: string; role: string; kind: string; html: string; text: string; at: string; url: string; path: string; line: number }
 export interface Check { name: string; state: string; url: string }
-export interface PullPage { pull: Pull; html: string; text: string; said: Said[]; checks: Check[]; closes: { number: number; title: string; text: string }[]; commits: number }
+export interface PullPage { pull: Pull; html: string; text: string; said: Said[]; checks: Check[]; closes: { number: number; title: string; text: string }[]; commits: number; log: Commit[] }
 export interface IssuePage { issue: Issue; html: string; text: string; said: Said[] }
 export interface Wire { level: 'info' | 'caution' | 'danger'; title: string; explain: string; path: string; line: number }
 export interface Line { kind: string; old: number; new: number; text: string }
@@ -34,7 +37,7 @@ export interface Choices { review_model: string; work_model: string; reviews: nu
 export interface Own { instructions: string; auto: boolean; since: number }
 /** Something on a line that waits to be sent. `old` lines are ones the change removes. */
 export interface Remark { path: string; line: number; end: number; old: boolean; text: string; replace?: string | null }
-export interface Need { group: string; kind: 'pull' | 'issue' | 'work'; repo: string; number: number; work: string; title: string; why: string; bad: boolean; who: string; avatar: string; at: number }
+export interface Need { group: string; kind: 'pull' | 'issue' | 'work'; repo: string; number: number; work: string; title: string; why: string; state: string; bad: boolean; draft: boolean; ai: Choice | null; who: string; avatar: string; at: number }
 export interface Turn { id: string; ask: string; answer: string; state: State; step: string; error: string; at: number; head: string; cost: number }
 export interface Talk { repo: string; number: number; turns: Turn[] }
 export interface Settings { ready: boolean; model: string; effort: string; theme: string; text_size: number; choices: Choices; own: Record<string, Own>; allowed: Record<string, string[]>; ghost: { id: string; name: string }[] }

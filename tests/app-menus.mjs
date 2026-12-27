@@ -1,7 +1,7 @@
 // Dialogs and menus: they open where they should, close with Escape and with a click next to them, keep the keyboard inside, and leave the title bar free.
 export default async (t) => {
   const open = () => t.js("!!document.querySelector('.sheet')"), at = (x, y) => t.mouse('mouseMoved', [x, y]).then(() => t.mouse('mousePressed', [x, y])).then(() => t.mouse('mouseReleased', [x, y])).then(() => t.sleep(120));
-  await t.sees('Show the time until'); await t.click('Fix a typo', '.item .open'); await t.sees('wants to change');
+  await t.sees('Show the time until'); await t.click('Fix a typo', '.item .open'); await t.sees('to bring');
   for (const x of ['Merge', 'Approve', 'Request changes', 'Comment', 'Decline']) {
     await t.click(x, '.detail > footer .btn'); t.check(`${x} opens`, await open()); await t.key('Escape'); t.check(`${x} closes with Escape`, !(await open()));
     await t.click(x, '.detail > footer .btn'); await at(700, 80); t.check(`${x} closes with a click next to it`, !(await open()));

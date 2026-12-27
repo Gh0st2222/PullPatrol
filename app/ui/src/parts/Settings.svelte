@@ -117,7 +117,7 @@
         <h3>Look</h3>
         <div class="seg" role="radiogroup" aria-label="Theme">{#each [['system', 'Like Windows'], ['night', 'Night'], ['day', 'Day']] as [id, name]}{@const on = id === (s.theme === 'system' ? 'system' : s.theme === 'day' || s.theme === 'paper' ? 'day' : 'night')}<button role="radio" aria-checked={on} class:on onclick={() => app.prefer({ theme: id })}>{name}</button>{/each}</div>
         <label><span>Text size</span><input class="field few" type="number" min="12" max="18" value={s.text_size} onchange={(e) => app.prefer({ text_size: +e.currentTarget.value || 14 })} /></label>
-        <h3>Keys</h3><div class="keys">{#each [['I', 'Inbox'], ['1 2 3', 'Pull requests, issues, agents'], ['J K', 'Next and previous'], ['R', 'Review, or look into it'], ['A', 'Approve'], ['X', 'Request changes'], ['C', 'Comment'], ['F', 'Give an issue to an agent'], ['/', 'Find'], ['F5', 'Reload']] as [k, what]}<span><kbd>{k}</kbd>{what}</span>{/each}</div>
+        <h3>Keys</h3><div class="keys">{#each [['I', 'Inbox'], ['1 2 3', 'Pull requests, issues, agents'], ['J K', 'Next and previous'], ['R', 'Review, or look into it'], ['A', 'Approve'], ['X', 'Request changes'], ['C', 'Comment'], ['F', 'Give an issue to an agent'], ['/', 'Find'], ['?', 'What the signs mean'], ['F5', 'Reload']] as [k, what]}<span><kbd>{k}</kbd>{what}</span>{/each}</div>
       {:else}
         <p><b class="big">PullPatrol {app.version}</b>{#if app.fast}<span class="soft">, the version for processors with AVX2</span>{/if}</p>
         {#if app.update}<p>Version {app.update.version} is out.</p><div class="acts"><button class="btn main" onclick={() => (app.sheet = 'update')}>See what is new</button></div>

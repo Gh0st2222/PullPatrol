@@ -5,11 +5,16 @@
   import { app } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import Lamps from './Lamps.svelte';
+  import Sign from './Sign.svelte';
+  import type { Tone } from '../lib/state';
   /** What the reviewers and the lead found, in the order someone needs it: the advice, the three answers, the change in words, the findings. */
   let { r, look, jump, work = false }: { r: Review; look: Look; jump: (path: string, line: number) => void; work?: boolean } = $props();
   const standing = $derived(r.findings.filter((f) => f.status !== 'dropped'));
   const dropped = $derived(r.findings.filter((f) => f.status === 'dropped'));
-  const weight = { blocker: ['bad', 'Has to be fixed'], warning: ['mid', 'Should be fixed'], note: ['soft', 'Good to know'] } as const;
+  /** The heaviest first, whatever the order in which they were found. */
+  const weights = [['blocker', 'bad', 'Has to be fixed', 'close'], ['warning', 'wait', 'Should be fixed', 'warn'], ['note', 'calm', 'Good to know', 'bookmark']] as const;
+  const parts = $derived(weights.map(([id, tone, name, icon]) => ({ id, tone, name, icon, all: standing.filter((f) => f.weight === id) })).filter((g) => g.all.length));
+  const mark = $derived<[Tone, string]>(r.error ? ['calm', 'warn'] : r.verdict?.choice === 'approve' ? ['good', 'check'] : r.verdict?.choice === 'comment' ? ['wait', 'comment'] : r.verdict?.choice === 'decline' ? ['bad', 'closed'] : ['bad', 'diff']);
   const tone = $derived(r.verdict?.choice === 'approve' ? 'ok' : r.verdict?.choice === 'comment' ? 'mid' : 'bad');
   const says = $derived(!r.verdict ? '' : r.error ? 'This review is only half finished' : work ? { approve: 'The reviewers would take this', request_changes: 'The reviewers want changes', comment: 'The reviewers have a question', decline: 'The reviewers wouldn’t take this' }[r.verdict.choice] : { approve: 'The AI would approve this', request_changes: 'The AI would ask for changes', comment: 'The AI would only comment', decline: 'The AI would decline this' }[r.verdict.choice]);
   const order = ['open', 'unsure', '', 'solved'];
@@ -18,12 +23,13 @@
 
 {#if r.verdict}
   <div class="verdict {tone}" class:old={look === 'old'}>
+    <Sign tone={look === 'old' ? 'calm' : mark[0]} icon={mark[1]} size={36} /><div>
     <h2>{says}</h2>
     <p>{@html inline(r.verdict.why)}</p>
     {#if r.verdict.held}<p class="held">{r.verdict.held}</p>{/if}
     {#if r.error}<p class="held">{r.error}</p>{/if}
     {#if look === 'old'}<p class="held"><b>There are newer commits.</b> This is about an older version of the change.</p>{/if}
-  </div>
+  </div></div>
 {/if}
 
 <div class="axes">
@@ -71,15 +77,18 @@
 {#if r.findings.length && r.state !== 'running'}
   <section>
     <h3>{standing.length ? many(standing.length, 'finding') : 'Nothing left after checking'}</h3>
-    {#each standing as f (f.id)}
-      <article>
-        <div class="line"><span class="kind {weight[f.weight][0]}">{weight[f.weight][1]}</span><span class="faint">{axisName[f.axis]}</span>{#if f.status === 'unsure'}<span class="faint" title={f.why}>{r.error ? 'Not checked' : 'Not certain'}</span>{/if}</div>
+    {#each parts as g (g.id)}
+    <h4 class="weight tone-{g.tone}"><Icon name={g.icon} size={14} />{g.name}<span>{g.all.length}</span></h4>
+    {#each g.all as f (f.id)}
+      <article class="tone-{g.tone}">
+        <div class="line"><span class="chip tone-calm">{axisName[f.axis]}</span>{#if f.status === 'unsure'}<span class="faint" title={f.why}>{r.error ? 'Not checked' : 'Not certain'}</span>{/if}</div>
         <h4 class="select">{@html inline(f.title)}</h4>
         <p class="select">{@html inline(f.explain)}</p>
         {#if f.fix}<p class="select soft">{@html inline(f.fix)}</p>{/if}
         {#if f.replace !== null && f.replace !== undefined}<pre class="select" title="Goes along as a suggestion the author can take over with one click">{f.replace || '(these lines go away)'}</pre>{/if}
         {#if f.path}<button class="path" onclick={() => jump(f.path, f.line)}>{f.path}{f.line ? `:${f.line}` : ''}</button>{/if}
       </article>
+    {/each}
     {/each}
     {#if dropped.length}
       <button class="fold" aria-expanded={whole} onclick={() => (whole = !whole)}><Icon name={whole ? 'down' : 'right'} size={12} />{many(dropped.length, 'suspicion')} turned out to be wrong</button>
@@ -96,6 +105,7 @@
 {/if}
 
 <style>
+  .verdict { display: flex; gap: 14px; } .verdict > div { min-width: 0; } .weight { display: flex; align-items: center; gap: 8px; margin: 15px 0 8px; color: var(--t); font-weight: 650; } .weight span { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--tw); font-size: 0.86em; text-align: center; }
   .verdict { padding: 14px 17px 15px; border-radius: 11px; margin-bottom: 14px; } .verdict h2 { font-size: 1.22em; } .verdict p { margin-top: 3px; }
   .verdict.ok { background: var(--ok-wash); } .verdict.mid { background: var(--mid-wash); } .verdict.bad { background: var(--bad-wash); }
   .verdict.ok, .verdict.mid, .verdict.bad { color: var(--text); } .verdict.old { background: var(--raise); }
@@ -114,8 +124,8 @@
   ul, ol { margin: 0; padding-left: 18px; } li { margin: 2px 0; } li::marker { color: var(--faint); }
   details { margin-top: 9px; } summary { color: var(--soft); cursor: pointer; } summary:hover { color: var(--text); } details ul, details ol { margin-top: 5px; color: var(--soft); }
   .mis { display: flex; gap: 8px; margin-top: 9px; } .mis :global(svg) { color: var(--mid); margin-top: 4px; flex: none; }
-  article { padding: 12px 0 13px; border-top: 1px solid var(--line); max-width: 82ch; } article h4 { font-size: 1.04em; margin: 2px 0; } article p { margin-bottom: 3px; }
-  .line { display: flex; gap: 11px; font-size: 0.92em; } .kind { font-weight: 600; }
+  article { padding: 11px 15px 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 9px; max-width: 86ch; } article:not(.gone) { border-color: color-mix(in srgb, var(--t) 34%, var(--line)); } article h4 { font-size: 1.04em; margin: 2px 0; } article p { margin-bottom: 3px; }
+  .line { display: flex; gap: 11px; font-size: 0.92em; align-items: center; margin-bottom: 5px; }
   .gone { color: var(--faint); } .fold { display: flex; align-items: center; gap: 6px; color: var(--faint); padding: 6px 0; } .fold:hover { color: var(--text); }
   .note { margin-bottom: 10px; overflow-wrap: anywhere; } .foot { font-size: 0.93em; margin-bottom: 22px; }
   @container detail (max-width: 44em) { .axes { grid-template-columns: 1fr; } .axis + .axis { border-left: 0; border-top: 1px solid var(--line); } }

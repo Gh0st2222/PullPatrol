@@ -12,6 +12,23 @@ A Windows app that looks after the pull requests and issues of your GitHub repos
   <img alt="A reviewed pull request. Three lamps say that it doesn't work yet, is safe, and fits with one concern. Below stands what it adds and changes, and at the bottom are the buttons Approve, Request changes, Comment, Decline and Merge." src="docs/pictures/review-dark.png">
 </picture>
 
+## Whose turn is it?
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/list-light.png">
+  <img alt="The list of pull requests in parts: Your turn, Ready to merge, Not reviewed yet, Waiting for others, Drafts. The open one says that joan pushed 2 new commits after your request, with a button See what is new." src="docs/pictures/list-dark.png">
+</picture>
+
+The list is split by whose turn it is, and each row says why in one sentence with a sign and a colour:
+
+- **Blue**: something new came in, such as commits after your request for changes, or an answer to you.
+- **Purple**: you decide.
+- **Red**: it has to be fixed.
+- **Green**: ready to merge.
+- **Amber**: it waits for somebody else.
+- **Plain**: nobody has looked at it yet.
+- **Grey with a dashed frame**: a draft.
+
 ## Three lamps for every change
 
 Three reviewers look at a pull request without seeing each other's answers, and each lights one lamp:
@@ -85,6 +102,7 @@ PullPatrol tells you when a new version is out, shows what is new, and installs 
 | Key | |
 |---|---|
 | `I` | Inbox |
+| `?` | What the signs mean |
 | `1` `2` `3` | Pull requests, issues, agents |
 | `J` `K` | Next and previous |
 | `R` | Review a pull request, look into an issue |

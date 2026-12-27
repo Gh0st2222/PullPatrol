@@ -1,7 +1,7 @@
 // Issues: look into several, answer, close, and give two to agents until there is a pull request.
 export default async (t) => {
   await t.sees('Speed up the build'); await t.key('2'); await t.sees('Clock shows 24:00');
-  await t.click('nobody has looked at'); await t.click('Look into', '.list footer .btn');
+  await t.click('Select the'); await t.click('Look into', '.list footer .btn');
   await t.until("document.querySelectorAll('.rows .lamps svg.dark').length === 0 && !document.querySelector('.rows .lamps svg.running')", 40000); await t.shot('30-triaged');
   await t.click('Midnight is displayed', '.item .open'); await t.sees('Suggested labels'); await t.click('Add it'); await t.until("!document.body.innerText.includes('Suggested labels')");
   await t.click('Clock shows 24:00', '.item .open'); await t.sees('How it could be solved'); await t.shot('31-issue');

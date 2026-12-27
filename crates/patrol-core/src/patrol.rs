@@ -1122,7 +1122,7 @@ impl Patrol {
                 None => match (Slug::parse(&w.repo), w.pr_number) { (Ok(s), n) => match gh::pull_page(&s, n).await { Ok(p) => p.pull, Err(_) => continue }, _ => continue },
             };
             if p.state == "open" {
-                let news = if w.stage != Stage::Opened { "" } else if p.decision == "changes" { "Changes are asked for" } else if p.checks == "bad" { "Its checks fail" } else if p.conflicts { "It conflicts with its base branch" } else if p.decision == "approved" { "Approved" } else { "" };
+                let news = if w.stage != Stage::Opened { "" } else if p.decision == "changes" && !p.answered() { "Changes are asked for" } else if p.checks == "bad" { "Its checks fail" } else if p.conflicts { "It conflicts with its base branch" } else if p.decision == "approved" { "Approved" } else { "" };
                 if news != w.pr_news {
                     let _ = self.change_work(&w.id, |w| w.pr_news = news.into());
                 }

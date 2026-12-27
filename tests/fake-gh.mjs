@@ -21,6 +21,9 @@ const page = (items, v) => { const at = +(v.a ?? 0), size = w.size ?? 50; return
 // What is pushed to a branch shows up in its pull request.
 const git = (...a) => execFileSync('git', ['-C', w.bare, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8 }).trim();
 for (const p of w.pulls.filter((p) => p.number >= 40 && !p.still && p.state === 'OPEN')) try { const sha = git('rev-parse', `refs/heads/${p.headRefName}`); if (sha !== p.headRefOid) { git('update-ref', `refs/pull/${p.number}/head`, sha); p.headRefOid = sha; p.updatedAt = new Date().toISOString().replace(/\.\d+/, ''); save(); } } catch {}
+// Which commits a pull request has. Asked for once for each version, because every question starts Git.
+for (const p of w.pulls.filter((p) => !p.still && p.log?.of !== p.headRefOid)) { let nodes = []; try { nodes = git('log', '--reverse', '-20', '--format=%H%x09%cI%x09%an%x09%s', `refs/heads/main..${p.headRefOid}`).split('\n').filter(Boolean).map((l) => { const [oid, committedDate, name, messageHeadline] = l.split('\t'); return { commit: { oid, committedDate, messageHeadline, author: { name, user: null } } }; }); } catch {} p.log = { of: p.headRefOid, nodes }; p.recent = { nodes }; p.commits.totalCount = nodes.length || 1; save(); }
+for (const p of w.pulls) { p.opinions ??= { nodes: [] }; p.newest = { nodes: (p.thread?.nodes ?? []).slice(-1) }; }
 const issue = (i) => ({ ...i, newest: { nodes: i.thread.nodes.slice(-1) } });
 
 if (args[1] === 'graphql') {
@@ -63,7 +66,9 @@ if ((n = /^pulls\/(\d+)$/.exec(m)?.[1])) {
   if (p.viewerDidAuthor && input.event !== 'COMMENT') no('gh: Unprocessable Entity (HTTP 422)', { message: 'Unprocessable Entity', errors: ['Can not approve your own pull request'] });
   const state = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[input.event];
   if (state !== 'COMMENTED') p.reviewDecision = state;
-  p.viewerLatestReview = { commit: { oid: input.commit_id ?? p.headRefOid } };
+  const word = { state, submittedAt: now(), commit: { oid: input.commit_id ?? p.headRefOid } };
+  p.viewerLatestReview = word;
+  if (state !== 'COMMENTED') p.opinions.nodes = [...p.opinions.nodes.filter((o) => o.author.login !== w.viewer), { ...word, author: { login: w.viewer } }];
   for (const c of input.comments ?? []) if (!c.side || (c.start_line && c.start_line >= c.line)) no('gh: Unprocessable Entity (HTTP 422)', { message: 'Unprocessable Entity', errors: ['a remark stands on no line'] });
   p.reviews.nodes.push(said(input.body, { state, comments: { nodes: input.comments.map((c) => said(c.body, { path: c.path, line: c.line })) } })); p.updatedAt = now(); save();
   say({ html_url: p.url + '#pullrequestreview-1' });

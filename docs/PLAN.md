@@ -84,7 +84,9 @@ Left out of the first version, so that nothing is half done: other platforms tha
 
 ## Design
 
-**Idea: the signal box.** Someone looks after many tracks and has to see the state of each without reading. So green, amber and red belong to the three lamps. Purple, the colour of the brand, marks what can be done and what is chosen. Everything else is quiet, and a colour never carries a meaning alone: a passed lamp has a tick, a concern a bar, a failure a cross.
+**Idea: the signal box.** Someone looks after many tracks and has to see the state of each without reading. So each colour has one meaning everywhere: green is good or ready, red has to be fixed, amber waits or is a concern, blue is new since you looked, and purple, the colour of the brand, is what you decide and the next step. What nobody has touched is plain, and drafts are grey with a dashed frame. A colour never carries a meaning alone: each state has a sign and a sentence, a passed lamp has a tick, a concern a bar, a failure a cross. The signs are drawn and not emojis, because emojis bring their own colours, which would work against these.
+
+Lists are split by whose turn it is, because that is the question they are opened with. `lib/state.ts` decides it for lists and pages, and `watch.rs` for the inbox.
 
 **Brand:** electric purple `#9D17FF`, white, obsidian `#0D0E12` and slate `#1E2028`. Names and headings are in Outfit, code in JetBrains Mono, longer text in Hanken Grotesk. The pictures are in `docs/brand`: the logo, the badge for icons, and the logo with the name. The app has smaller copies of them.
 

@@ -128,6 +128,52 @@ pub struct Pull {
     pub asked: bool,
     /// The commit this account last wrote a review for.
     pub reviewed: String,
+    /// What that review said: "approved", "changes", "comment" or empty. And when.
+    pub my_word: String,
+    pub my_word_at: String,
+    /// What people with a say in the project think of it, each one's newest word.
+    pub opinions: Vec<Word>,
+    /// The newest commits, the last one at the end.
+    pub recent: Vec<Commit>,
+    /// Who wrote the newest comment, and when.
+    pub last_by: String,
+    pub last_at: String,
+}
+
+/// Somebody's decision about a pull request.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Word {
+    pub by: String,
+    /// "approved" or "changes".
+    pub what: String,
+    pub at: String,
+    /// The commit it was about.
+    pub head: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Commit {
+    pub sha: String,
+    pub at: String,
+    pub title: String,
+    pub by: String,
+}
+
+impl Pull {
+    /// How many commits came after this one. None if that can't be said, because the branch was rewritten or it is too long ago.
+    pub fn after(&self, sha: &str) -> Option<usize> {
+        self.recent.iter().rposition(|c| c.sha == sha).map(|i| self.recent.len() - 1 - i)
+    }
+    /// The newest request for changes that is still standing.
+    pub fn wanted(&self) -> Option<&Word> {
+        self.opinions.iter().filter(|w| w.what == "changes").max_by(|a, b| a.at.cmp(&b.at))
+    }
+    /// Commits came after the changes were asked for.
+    pub fn answered(&self) -> bool {
+        self.decision == "changes" && self.wanted().is_some_and(|w| !w.head.is_empty() && w.head != self.head)
+    }
 }
 
 /// A row in the list of issues.
@@ -201,6 +247,8 @@ pub struct PullPage {
     /// Issues this pull request closes.
     pub closes: Vec<Linked>,
     pub commits: u64,
+    /// The commits themselves, the newest hundred.
+    pub log: Vec<Commit>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -332,10 +380,21 @@ fn login(v: &Value) -> String {
     v["login"].as_str().unwrap_or("ghost").to_string()
 }
 
-const PULL: &str = "number title url state isDraft author{login avatarUrl(size:64)} authorAssociation viewerDidAuthor headRefName baseRefName headRefOid mergeable reviewDecision additions deletions changedFiles comments{totalCount} labels(first:12){nodes{name color}} createdAt updatedAt commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}} isCrossRepository viewerLatestReview{commit{oid}} viewerLatestReviewRequest{id}";
+const PULL: &str = "number title url state isDraft author{login avatarUrl(size:64)} authorAssociation viewerDidAuthor headRefName baseRefName headRefOid mergeable reviewDecision additions deletions changedFiles comments{totalCount} labels(first:12){nodes{name color}} createdAt updatedAt commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}} isCrossRepository viewerLatestReview{state submittedAt commit{oid}} viewerLatestReviewRequest{id} opinions:latestOpinionatedReviews(first:10,writersOnly:true){nodes{state submittedAt author{login} commit{oid}}} recent:commits(last:20){nodes{commit{oid committedDate}}} newest:comments(last:1){nodes{author{login} createdAt}}";
+
+fn word(state: &Value) -> &'static str {
+    match state.as_str() { Some("APPROVED") => "approved", Some("CHANGES_REQUESTED") => "changes", Some("COMMENTED") => "comment", _ => "" }
+}
+
+fn commit(v: &Value) -> Commit {
+    let c = &v["commit"];
+    Commit { sha: s(&c["oid"]), at: s(&c["committedDate"]), title: s(&c["messageHeadline"]), by: c["author"]["user"]["login"].as_str().or(c["author"]["name"].as_str()).unwrap_or("").into() }
+}
 
 fn pull(v: &Value) -> Pull {
     let rollup = v["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str();
+    let opinions: Vec<Word> = list(&v["opinions"]).iter().map(|r| Word { by: login(&r["author"]), what: word(&r["state"]).into(), at: s(&r["submittedAt"]), head: s(&r["commit"]["oid"]) }).filter(|w| matches!(w.what.as_str(), "approved" | "changes")).collect();
+    let newest = list(&v["newest"]).first();
     Pull {
         number: n(&v["number"]),
         title: s(&v["title"]),
@@ -349,7 +408,8 @@ fn pull(v: &Value) -> Pull {
         branch: s(&v["headRefName"]),
         base: s(&v["baseRefName"]),
         head: s(&v["headRefOid"]),
-        decision: match v["reviewDecision"].as_str() { Some("APPROVED") => "approved", Some("CHANGES_REQUESTED") => "changes", Some("REVIEW_REQUIRED") => "waiting", _ => "" }.into(),
+        // Without rules for the branch GitHub may decide nothing, though somebody has said what they think.
+        decision: match v["reviewDecision"].as_str() { Some("APPROVED") => "approved", Some("CHANGES_REQUESTED") => "changes", Some("REVIEW_REQUIRED") => "waiting", _ if opinions.iter().any(|w| w.what == "changes") => "changes", _ if !opinions.is_empty() => "approved", _ => "" }.into(),
         conflicts: v["mergeable"] == "CONFLICTING",
         checks: match rollup { Some("SUCCESS") => "ok", Some("FAILURE" | "ERROR") => "bad", Some("PENDING" | "EXPECTED") => "run", _ => "" }.into(),
         added: n(&v["additions"]),
@@ -362,6 +422,12 @@ fn pull(v: &Value) -> Pull {
         fork: v["isCrossRepository"] == true,
         asked: v["viewerLatestReviewRequest"].is_object(),
         reviewed: s(&v["viewerLatestReview"]["commit"]["oid"]),
+        my_word: word(&v["viewerLatestReview"]["state"]).into(),
+        my_word_at: s(&v["viewerLatestReview"]["submittedAt"]),
+        opinions,
+        recent: list(&v["recent"]).iter().map(commit).collect(),
+        last_by: newest.map(|c| login(&c["author"])).unwrap_or_default(),
+        last_at: newest.map(|c| s(&c["createdAt"])).unwrap_or_default(),
     }
 }
 
@@ -510,7 +576,7 @@ fn checks(v: &Value) -> Vec<Check> {
 }
 
 pub async fn pull_page(slug: &Slug, number: u64) -> anyhow::Result<PullPage> {
-    let q = format!("query($o:String!,$n:String!,$i:Int!){{repository(owner:$o,name:$n){{pullRequest(number:$i){{{PULL} body bodyHTML thread:comments(last:100){{nodes{{{SAID}}}}} reviews(last:50){{nodes{{state {SAID} comments(first:50){{nodes{{{SAID} path line originalLine}}}}}}}} closingIssuesReferences(first:10){{nodes{{number title body}}}} last:commits(last:1){{nodes{{commit{{statusCheckRollup{{contexts(first:100){{nodes{{... on CheckRun{{name status conclusion detailsUrl}} ... on StatusContext{{context state targetUrl}}}}}}}}}}}}}}}}}}}}");
+    let q = format!("query($o:String!,$n:String!,$i:Int!){{repository(owner:$o,name:$n){{pullRequest(number:$i){{{PULL} body bodyHTML thread:comments(last:100){{nodes{{{SAID}}}}} reviews(last:50){{nodes{{state {SAID} comments(first:50){{nodes{{{SAID} path line originalLine}}}}}}}} closingIssuesReferences(first:10){{nodes{{number title body}}}} log:commits(last:100){{nodes{{commit{{oid committedDate messageHeadline author{{name user{{login}}}}}}}}}} last:commits(last:1){{nodes{{commit{{statusCheckRollup{{contexts(first:100){{nodes{{... on CheckRun{{name status conclusion detailsUrl}} ... on StatusContext{{context state targetUrl}}}}}}}}}}}}}}}}}}}}");
     let d = graphql(&q, json!({"o": slug.owner, "n": slug.name, "i": number})).await?;
     let v = &d["repository"]["pullRequest"];
     ensure!(v.is_object(), "There is no pull request {number} in {slug}.");
@@ -532,6 +598,7 @@ pub async fn pull_page(slug: &Slug, number: u64) -> anyhow::Result<PullPage> {
         checks: checks(&v["last"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]),
         closes: list(&v["closingIssuesReferences"]).iter().map(|i| Linked { number: n(&i["number"]), title: s(&i["title"]), text: s(&i["body"]) }).collect(),
         commits: n(&v["commits"]["totalCount"]),
+        log: list(&v["log"]).iter().map(commit).collect(),
     })
 }
 
@@ -570,6 +637,10 @@ mod tests {
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}, "labels": {"nodes": [{"name": "bug", "color": "ff0000"}]}}));
         assert_eq!((p.number, p.author.as_str(), p.state.as_str(), p.decision.as_str(), p.checks.as_str()), (7, "ghost", "open", "changes", "bad"));
         assert!(p.newcomer && p.conflicts && !p.mine && p.labels[0].name == "bug");
+        // Nobody protects the branch, so GitHub decides nothing. The word of a maintainer still counts, and so does what was pushed after it.
+        let c = |sha: &str| json!({"commit": {"oid": sha}});
+        let p = pull(&json!({"headRefOid": "c3", "reviewDecision": null, "recent": {"nodes": [c("c1"), c("c2"), c("c3")]}, "opinions": {"nodes": [{"state": "CHANGES_REQUESTED", "author": {"login": "ann"}, "submittedAt": "2026-12-26T10:00:00Z", "commit": {"oid": "c1"}}, {"state": "DISMISSED"}]}}));
+        assert_eq!((p.decision.as_str(), p.opinions.len(), p.wanted().unwrap().by.as_str(), p.after("c1"), p.after("x"), p.answered()), ("changes", 1, "ann", Some(2), None, true));
         let c = checks(&json!({"nodes": [{"name": "test", "status": "COMPLETED", "conclusion": "TIMED_OUT"}, {"name": "lint", "status": "QUEUED"}, {"context": "deploy", "state": "SUCCESS", "targetUrl": "u"}]}));
         assert_eq!(c.iter().map(|c| c.state.as_str()).collect::<Vec<_>>(), ["bad", "run", "ok"]);
     }

@@ -12,7 +12,7 @@ export default async (t) => {
   const c = await t.js('C');
   const at = ['ann/tide-clock#12', 'lovely addition', '## Has to be fixed', '### 1. ', '`src/format.js`, line', '## Should be fixed', 'Not certain, so check it first'].map((x) => c.indexOf(x));
   t.check('it holds the text, the place and the problems, the worst first', at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1])), String(at));
-  t.check('what the lead dropped is not in it', !c.includes('works-3') && (c.match(/^### /gm) ?? []).length === (await t.js("document.querySelectorAll('.opinion .line, .line .kind').length ? [...document.querySelectorAll('.line .kind')].length : 0")), c.match(/^### .*/gm)?.join(' | '));
+  t.check('what the lead dropped is not in it', !c.includes('works-3') && (c.match(/^### /gm) ?? []).length === (await t.js("document.querySelectorAll('.body article:not(.gone) .line').length")), c.match(/^### .*/gm)?.join(' | '));
   // A remark of one's own goes along, and the key does the same as the button.
   await t.click('Changes', '.tabs button'); await t.until("document.querySelector('.files .plus')"); await t.js("document.querySelector('.files .l.add .plus').click()"); await t.type('Say it in fewer words.'); await t.click('Keep it'); await t.js('window.C = null; 1'); await t.key('x'); await t.until('window.C'); t.check('own remarks go along', (await t.js('C')).includes('## Remarks of mine') && (await t.js('C')).includes('Say it in fewer words.'));
   // Without a lead nothing is sorted out, so the small notes are there as well.

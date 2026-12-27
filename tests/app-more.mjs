@@ -47,6 +47,6 @@ export default async (t) => {
   t.check('opens it again', t.posted().some((p) => p.method === 'PATCH' && p.input.state === 'open')); await t.click('Back to the list'); await t.sees('Rewrite everything in COBOL');
 
   // Merging takes the branch along.
-  await t.click('Fix a typo', '.item .open'); await t.sees('wants to change'); await t.click('Merge', 'footer .btn'); await t.sees('Delete the branch patch-15'); await t.shot('68-merge'); await t.click('Merge', '.sheet .btn.main'); await t.sees('is merged into main');
+  await t.click('Fix a typo', '.item .open'); await t.sees('to bring'); await t.click('Merge', 'footer .btn'); await t.sees('Delete the branch patch-15'); await t.shot('68-merge'); await t.click('Merge', '.sheet .btn.main'); await t.sees('is merged into main');
   t.check('and deletes the branch', t.posted().some((p) => p.method === 'DELETE' && p.path.endsWith('git/refs/heads/patch-15')), JSON.stringify(t.posted().slice(-2)));
 };

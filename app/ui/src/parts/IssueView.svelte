@@ -2,12 +2,15 @@
   import { media } from '../lib/html';
   import { inline } from '../lib/md';
   import { app } from '../lib/store.svelte';
+  import { issueStanding } from '../lib/state';
   import { ago, axisAsk, axisName, gradeName, kindName, lookIssue, model, money, nextName, sentName, standName, grab } from '../lib/words';
   import Icon from './Icon.svelte';
   import Lamps from './Lamps.svelte';
   import Prose from './Prose.svelte';
   import Say from './Say.svelte';
+  import Legend from './Legend.svelte';
   import Sheet from './Sheet.svelte';
+  import Stand from './Stand.svelte';
   import Talk from './Talk.svelte';
 
   const page = $derived(app.issue), i = $derived(page?.issue);
@@ -16,6 +19,7 @@
   const newer = $derived(look === 'fresh' && t && i && t.seen && i.updated > t.seen && !t.sent.length);
   const open = $derived(i?.state === 'open');
   const w = $derived(i && app.works.find((w) => w.repo === app.name && w.issue === i.number));
+  const s = $derived(i ? issueStanding(i, t, w, app.account.user ?? '') : null);
   const sort = $derived(['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE'].includes(app.repo?.permission ?? ''));
   const labels = $derived((t?.labels ?? []).filter((l) => !i?.labels.some((x) => x.name === l)));
   const effort: Record<string, string> = { small: 'Small', medium: 'Medium', large: 'Large' };
@@ -61,17 +65,17 @@
 {#if app.pageTrouble}
   <div class="empty"><b>This couldn't be opened</b><span class="select">{app.pageTrouble}</span></div>
 {:else if !app.sel.issues}
-  <div class="empty mid-page"><b>Choose an issue</b>The lamps show whether it is real, whether it is clear enough to start, and whether it belongs in this project. You can give one or several to agents, which write a fix and test it.</div>
+  <div class="empty mid-page"><h2>Choose an issue</h2><Legend kind="issues" /></div>
 {:else if !page || !i}
   <div class="wait"><i class="pulse"></i><i class="pulse"></i></div>
 {:else}
   <header>
     <div class="title"><h1 class="select">{i.title}</h1><button class="icon" title="Open on GitHub" aria-label="Open on GitHub" onclick={() => app.link(i.url)}><Icon name="link" /></button></div>
     <p class="by" style="padding-bottom: 11px; border-bottom: 1px solid var(--line); margin-bottom: 0">
-      <span>{#if i.avatar}<img src={media(i.avatar)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.display = 'none')} />{/if}<b>{i.author}</b> opened this {ago(i.created)}</span><span class="faint">#{i.number}</span>
+      <span class="badge tone-{open ? 'good' : 'act'}"><Icon name={open ? 'issue' : 'check'} size={13} />{open ? 'Open' : 'Closed'}</span>
+      <span>{#if i.avatar}<img src={media(i.avatar)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.display = 'none')} />{/if}<b>{i.mine ? 'You' : i.author}</b> opened this {ago(i.created)}</span><span class="faint">#{i.number}</span>
       {#if i.votes}<span class="faint">👍 {i.votes}</span>{/if}
       {#if i.assignees.length}<span class="faint">Assigned to {i.assignees.join(', ')}</span>{/if}
-      {#if !open}<span class="tag">Closed</span>{/if}
       {#each i.labels as l}<span class="tag"><i class="hue" style:background="#{l.color}"></i>{l.name}</span>{/each}
     </p>
   </header>
@@ -81,6 +85,7 @@
     {#if w}
       <button class="agent" onclick={() => { app.sel.agents = w.id; app.go('agents'); }}><Icon name="bolt" /><span class="grow"><b>{standName(w)}</b><small>An agent has this issue{w.pr_number ? `. Its pull request is #${w.pr_number}` : ''}</small></span><Icon name="right" size={14} /></button>
     {/if}
+    {#if s && open && !w && !(t && look === 'fresh' && s.text === nextName[t.next])}<Stand {s} />{/if}
     {#if t && look === 'fresh'}
       <div class="verdict">
         <h2>{nextName[t.next]}</h2><p>{@html inline(t.why)}</p>
@@ -113,7 +118,7 @@
       <div class="none"><div><h2>No AI has looked at this yet</h2><p class="soft">{t?.state === 'failed' ? `The last try didn't work out: ${t.error}` : 'It can read the code and say whether this is real, where it happens, and what is missing.'}</p><button class="btn main" onclick={() => app.triage([i.number])}>Look into it <kbd>R</kbd></button></div></div>
     {/if}
     <section><h3>What {i.author} says</h3><Prose html={page.html} none="There is no description." /></section>
-    {#if page.said.length}<section><h3>Conversation</h3><Talk said={page.said} /></section>{/if}
+    {#if page.said.length}<section><h3>Conversation</h3><Talk said={page.said} author={i.author} /></section>{/if}
     <Say number={i.number} kind="issues" />
   </div>
 
@@ -142,7 +147,7 @@
 {/if}
 
 <style>
-  .mid-page { margin: auto; max-width: 430px; } .wait { padding: 30px; } .wait i { display: block; height: 14px; border-radius: 5px; background: var(--hover); margin-bottom: 13px; width: 60%; }
+  .mid-page { margin: auto; max-width: 430px; } .mid-page h2 { font-size: 1.3em; color: var(--text); margin-bottom: 22px; } .wait { padding: 30px; } .wait i { display: block; height: 14px; border-radius: 5px; background: var(--hover); margin-bottom: 13px; width: 60%; }
   .hue { width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; } .sent { display: flex; align-items: center; gap: 7px; margin-bottom: 11px; }
   .agent { display: flex; align-items: center; gap: 13px; width: 100%; padding: 11px 15px; border: 1px solid var(--line-strong); border-radius: 11px; margin-bottom: 16px; } .agent:hover { background: var(--hover); } .agent b, .agent small { display: block; } b { font-weight: 600; } small { color: var(--faint); font-size: 0.93em; }
   .verdict { padding: 14px 17px 15px; border-radius: 11px; background: var(--raise); margin-bottom: 14px; } .verdict h2, .none h2 { font-size: 1.2em; }

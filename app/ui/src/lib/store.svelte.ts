@@ -18,7 +18,7 @@ class App {
   repo = $derived(this.repos.find((r) => r.name === this.name));
 
   view = $state<View>('pulls');
-  sheet = $state<'settings' | 'repos' | 'claim' | 'update' | null>(null);
+  sheet = $state<'settings' | 'repos' | 'claim' | 'update' | 'legend' | null>(null);
   pulls = $state<Page<Pull> | null>(null);
   issues = $state<Page<Issue> | null>(null);
   shown = $state({ pulls: 'open', issues: 'open' });

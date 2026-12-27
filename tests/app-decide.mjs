@@ -1,7 +1,7 @@
 // Several reviews at once, an attack, and every kind of decision.
 export default async (t) => {
   await t.sees('Speed up the build');
-  await t.click('Select the 4 nobody has looked at'); await t.sees('4 selected'); await t.click('Review', '.list footer .btn');
+  await t.click('Select the 4 without AI review'); await t.sees('4 selected'); await t.click('Review', '.list footer .btn');
   await t.until("document.querySelectorAll('.rows .item .lamps svg.pass, .rows .item .lamps svg.fail, .rows .item .lamps svg.concerns').length === 12", 40000);
   await t.shot('20-all');
   await t.click('Speed up the build', '.item .open'); await t.sees('The AI would decline this'); await t.shot('21-attack');
@@ -16,7 +16,7 @@ export default async (t) => {
   t.check('approves', t.posted().some((x) => x.input?.event === 'APPROVE'), JSON.stringify(t.posted()));
   await t.click('Merge', 'footer .btn'); await t.sees('Merge into main'); await t.shot('23-merge'); await t.click('Merge', '.sheet .btn'); await t.sees('is merged into main');
   t.check('merges the commit that was seen', t.posted().some((x) => /merge$/.test(x.path) && x.input?.sha === t.world.heads[15]), JSON.stringify(t.posted().at(-1)));
-  await t.click('Draw the dial', '.item .open'); await t.sees('wants to change'); await t.sees('Conflicts with main');
+  await t.click('Draw the dial', '.item .open'); await t.sees('to bring'); await t.sees('Conflicts with main');
   t.check('own pull requests can only be commented or closed', await t.js("[...document.querySelectorAll('.detail > footer .btn')].filter(b => b.disabled).map(b => b.innerText.trim()).join()") === 'Approve,Copy the problems,Merge', await t.js("[...document.querySelectorAll('.detail > footer .btn')].filter(b => b.disabled).map(b => b.innerText.trim()).join()"));
   await t.key('c'); await t.type('I will finish this in January.'); await t.click('Send comment', '.sheet .btn'); await t.sees('Your comment is on GitHub');
   await t.click('Merged', '.states button'); await t.until("document.querySelector('.rows .item')"); await t.shot('24-merged');

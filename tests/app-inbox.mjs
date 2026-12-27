@@ -33,7 +33,7 @@ export default async (t) => {
   await t.js("(() => { const s = document.querySelector('.set input[type=number]'); s.value = '0.001'; s.dispatchEvent(new Event('change', { bubbles: true })); })()"); await t.sleep(300);
   await t.click('Notifications', '.set nav button'); await t.shot('76-news'); await t.click('Look and keys', '.set nav button'); await t.click('Like Windows'); await t.shot('77-look');
   await t.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }); await t.until("document.documentElement.dataset.theme === 'day'"); await t.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }); await t.until("document.documentElement.dataset.theme === 'night'"); t.check('the theme follows Windows', true);
-  await t.key('Escape'); await t.click('Draw the dial', '.item .open'); await t.sees('wants to change'); await t.key('r'); await t.sees('for this month is reached'); await t.shot('78-limit'); t.check('nothing starts above the limit', !(await t.has('Three reviewers are reading')));
+  await t.key('Escape'); await t.click('Draw the dial', '.item .open'); await t.sees('to bring'); await t.key('r'); await t.sees('for this month is reached'); await t.shot('78-limit'); t.check('nothing starts above the limit', !(await t.has('Three reviewers are reading')));
 
   // The window comes back as it was.
   await t.restart(); await t.sees('Show the time until');

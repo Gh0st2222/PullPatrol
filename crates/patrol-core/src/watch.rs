@@ -1,7 +1,7 @@
 //! What needs the user, across all repositories.
 
 use crate::gh::{Issue, Now, Pull};
-use crate::review::{Review, State};
+use crate::review::{Choice, Review, State};
 use crate::work::{Stage, Work};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -19,8 +19,13 @@ pub struct Need {
     pub title: String,
     /// Why it is here, in a few words.
     pub why: String,
+    /// The same as one word, for the sign in front of it.
+    pub state: String,
     /// Something is wrong, and not only waiting.
     pub bad: bool,
+    pub draft: bool,
+    /// What the AI recommends about the newest version. Empty without a review of it.
+    pub ai: Option<Choice>,
     pub who: String,
     pub avatar: String,
     /// When it last changed, in milliseconds.
@@ -44,44 +49,70 @@ fn of_the_project(role: &str) -> bool {
     matches!(role, "OWNER" | "MEMBER" | "COLLABORATOR")
 }
 
+/// Why something needs the user: the part of the inbox, the state (the window has a sign for each), the words, and whether something is wrong.
+type Why = (&'static str, &'static str, String, bool);
+
+fn commits(n: Option<usize>) -> String {
+    match n { Some(1) => "1 new commit".into(), Some(n) if n > 0 => format!("{n} new commits"), _ => "new commits".into() }
+}
+fn big(s: String) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 /// Why a pull request needs its author, if it does.
-fn own(p: &Pull, can_push: bool) -> Option<(&'static str, bool)> {
-    if p.decision == "changes" {
-        Some(("Changes are asked for", true))
+fn own(p: &Pull, can_push: bool, review: Option<&Review>) -> Option<Why> {
+    let yours = |state, why: &str, bad| Some(("yours", state, why.to_string(), bad));
+    let ai = review.filter(|r| r.state == State::Done && !p.draft);
+    let likes = |r: &Review| r.verdict.as_ref().is_some_and(|v| v.choice == Choice::Approve);
+    if p.decision == "changes" && !p.answered() {
+        yours("changes", &p.wanted().map_or("Changes are asked for".into(), |w| format!("{} asked for changes", w.by)), true)
     } else if p.checks == "bad" {
-        Some(("Its checks fail", true))
+        yours("checks", "Its checks fail", true)
     } else if p.conflicts {
-        Some(("It conflicts with its base branch", true))
+        yours("conflict", "It conflicts with its base branch", true)
     } else if p.decision == "approved" && can_push && !p.draft && p.checks != "run" {
-        Some(("Approved, ready to merge", false))
+        yours("merge", "Approved, ready to merge", false)
+    } else if let Some(r) = ai.filter(|r| r.head != p.head && !likes(r)) {
+        yours("again", &format!("{} since the AI looked", big(commits(p.after(&r.head)))), false)
+    } else if ai.is_some_and(|r| r.head == p.head && !likes(r) && r.verdict.is_some()) {
+        yours("fix", "The AI found something to fix", false)
     } else {
         None
     }
 }
 
-fn pull(p: &Pull, can_push: bool, review: Option<&Review>) -> Option<(&'static str, &'static str, bool)> {
+fn pull(p: &Pull, can_push: bool, review: Option<&Review>) -> Option<Why> {
     if p.mine {
-        return own(p, can_push).map(|(why, bad)| ("yours", why, bad));
+        return own(p, can_push, review);
+    }
+    let yours = |state, why: String| Some(("reviews", state, why, false));
+    let newer = !p.reviewed.is_empty() && p.reviewed != p.head;
+    // The answer to what was asked for is the news people wait for, so it comes before all else.
+    if newer && p.my_word == "changes" && !p.draft {
+        return yours("back", format!("{} pushed {} after your request", p.author, commits(p.after(&p.reviewed))));
     }
     if p.asked {
-        return Some(("reviews", "Your review is asked for", false));
+        return yours("asked", "Your review is asked for".into());
     }
     if p.draft {
         return None;
     }
     if !p.reviewed.is_empty() {
-        return if p.reviewed != p.head {
-            Some(("reviews", "New commits since your review", false))
+        return if newer {
+            yours("news", format!("{} since your review", big(commits(p.after(&p.reviewed)))))
+        } else if p.decision == "changes" && p.my_word == "changes" && p.last_by == p.author && p.last_at > p.my_word_at {
+            yours("replied", format!("{} answered your request", p.author))
         } else if p.decision == "approved" && can_push && p.checks != "bad" && !p.conflicts {
-            Some(("reviews", "Approved, not merged yet", false))
+            yours("merge", "Approved, not merged yet".into())
         } else {
             None
         };
     }
     match review {
-        Some(r) if r.state == State::Done && r.sent.is_empty() => Some(if r.head == p.head { ("reviews", "The AI is done, your decision is missing", false) } else { ("reviews", "New commits since the AI looked", false) }),
+        Some(r) if r.state == State::Done && r.sent.is_empty() => if r.head == p.head { yours("decide", "The AI is done, your decision is missing".into()) } else { yours("news", format!("{} since the AI looked", big(commits(p.after(&r.head))))) },
         Some(_) => None,
-        None if can_push && p.decision != "approved" && p.decision != "changes" => Some(("new", "Nobody has looked at it yet", false)),
+        None if can_push && p.decision != "approved" && p.decision != "changes" => Some(("new", "new", "Nobody has looked at it yet".into(), false)),
         None => None,
     }
 }
@@ -104,17 +135,17 @@ pub fn needs(now: &[Now], reviews: &[Review], works: &[Work], me: &str, asks: &[
     let mut out = vec![];
     for w in works {
         let why = if asks.contains(&w.id) {
-            ("agents", "The agent has a question", false)
+            ("question", "The agent has a question", false)
         } else {
             match w.stage {
-                Stage::Ready if w.pr_number > 0 => ("agents", "Has new commits for its pull request", false),
-                Stage::Ready => ("agents", "Its work is ready for you", false),
-                Stage::Nothing => ("agents", "Found nothing to change", false),
-                Stage::Failed => ("agents", "The agent couldn't go on", true),
+                Stage::Ready if w.pr_number > 0 => ("ready", "Has new commits for its pull request", false),
+                Stage::Ready => ("ready", "Its work is ready for you", false),
+                Stage::Nothing => ("nothing", "Found nothing to change", false),
+                Stage::Failed => ("failed", "The agent couldn't go on", true),
                 _ => continue,
             }
         };
-        out.push(Need { group: why.0.into(), kind: "work".into(), repo: w.repo.clone(), number: w.issue, work: w.id.clone(), title: w.title.clone(), why: why.1.into(), bad: why.2, at: w.updated, ..Default::default() });
+        out.push(Need { group: "agents".into(), state: why.0.into(), kind: "work".into(), repo: w.repo.clone(), number: w.issue, work: w.id.clone(), title: w.title.clone(), why: why.1.into(), bad: why.2, at: w.updated, ..Default::default() });
     }
     for n in now {
         let can_push = matches!(n.permission.as_str(), "ADMIN" | "MAINTAIN" | "WRITE");
@@ -124,8 +155,9 @@ pub fn needs(now: &[Now], reviews: &[Review], works: &[Work], me: &str, asks: &[
                 continue;
             }
             let review = reviews.iter().filter(|r| r.repo == n.name && r.number == p.number && r.work.is_empty()).max_by_key(|r| r.started);
-            let Some((group, why, bad)) = pull(p, can_push, review) else { continue };
-            out.push(Need { group: group.into(), kind: if by.is_some() { "work" } else { "pull" }.into(), repo: n.name.clone(), number: p.number, work: by.map(|w| w.id.clone()).unwrap_or_default(), title: p.title.clone(), why: why.into(), bad, who: p.author.clone(), avatar: p.avatar.clone(), at: ms(&p.updated) });
+            let Some((group, state, why, bad)) = pull(p, can_push, review) else { continue };
+            let ai = review.filter(|r| r.state == State::Done && r.head == p.head).and_then(|r| r.verdict.as_ref()).map(|v| v.choice);
+            out.push(Need { group: group.into(), kind: if by.is_some() { "work" } else { "pull" }.into(), repo: n.name.clone(), number: p.number, work: by.map(|w| w.id.clone()).unwrap_or_default(), title: p.title.clone(), why, state: state.into(), bad, draft: p.draft, ai, who: p.author.clone(), avatar: p.avatar.clone(), at: ms(&p.updated) });
         }
         for i in &n.issues {
             // An agent or a pull request takes care of it already.
@@ -133,7 +165,7 @@ pub fn needs(now: &[Now], reviews: &[Review], works: &[Work], me: &str, asks: &[
                 continue;
             }
             let Some((group, why)) = issue(i, can_push, me) else { continue };
-            out.push(Need { group: group.into(), kind: "issue".into(), repo: n.name.clone(), number: i.number, title: i.title.clone(), why, who: i.author.clone(), avatar: i.avatar.clone(), at: ms(&i.updated), ..Default::default() });
+            out.push(Need { group: group.into(), kind: "issue".into(), repo: n.name.clone(), number: i.number, title: i.title.clone(), why, state: if group == "new" { "new" } else { "answer" }.into(), who: i.author.clone(), avatar: i.avatar.clone(), at: ms(&i.updated), ..Default::default() });
         }
     }
     out.retain(|n| aside.get(&n.key()).is_none_or(|s| *s != n.stamp()));
@@ -151,6 +183,7 @@ pub fn newer(there: &str, here: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gh::Word;
 
     #[test]
     fn finds_what_needs_somebody() {
@@ -159,17 +192,19 @@ mod tests {
         let now = Now {
             name: "a/b".into(),
             permission: "WRITE".into(),
-            pulls: vec![p(1, |_| {}), p(2, |p| p.draft = true), p(3, |p| p.asked = true), p(4, |p| p.reviewed = "a".into()), p(5, |p| p.reviewed = "b".into()), p(6, |p| (p.mine, p.checks) = (true, "bad".into())), p(7, |_| {}), p(8, |p| p.mine = true), p(9, |p| (p.mine, p.decision) = (true, "approved".into()))],
+            pulls: vec![p(1, |_| {}), p(2, |p| p.draft = true), p(3, |p| p.asked = true), p(4, |p| p.reviewed = "a".into()), p(5, |p| p.reviewed = "b".into()), p(6, |p| (p.mine, p.checks) = (true, "bad".into())), p(7, |_| {}), p(8, |p| p.mine = true), p(9, |p| (p.mine, p.decision) = (true, "approved".into())), p(10, |p| (p.reviewed, p.my_word, p.decision) = ("a".into(), "changes".into(), "changes".into())), p(11, |p| (p.reviewed, p.my_word, p.decision) = ("b".into(), "changes".into(), "changes".into())), p(12, |p| (p.mine, p.decision, p.opinions) = (true, "changes".into(), vec![Word { by: "zoe".into(), what: "changes".into(), head: "a".into(), ..Default::default() }]))],
             issues: vec![i(20, |_| {}), i(21, |i| (i.last_by, i.last_role) = ("me".into(), "OWNER".into())), i(22, |i| (i.last_by, i.last_role) = ("joan".into(), "NONE".into())), i(23, |i| i.pulls = vec![1]), i(24, |_| {}), i(25, |i| i.assignees = vec!["ann".into()])],
         };
         let r = Review { repo: "a/b".into(), number: 7, head: "b".into(), state: State::Done, ..Default::default() };
         let works = [Work { id: "w1".into(), repo: "a/b".into(), issue: 24, stage: Stage::Ready, ..Default::default() }, Work { id: "w2".into(), repo: "a/b".into(), issue: 30, pr_number: 6, stage: Stage::Opened, ..Default::default() }];
         let list = |now: &Now, aside: &BTreeMap<String, String>| needs(std::slice::from_ref(now), std::slice::from_ref(&r), &works, "me", &[], aside);
         let all = list(&now, &Default::default());
-        assert_eq!(all.iter().map(|n| (n.group.as_str(), n.number)).collect::<Vec<_>>(), [("agents", 24), ("reviews", 3), ("reviews", 4), ("reviews", 7), ("yours", 6), ("yours", 9), ("answers", 22), ("new", 1), ("new", 20)]);
-        assert!(all[4].kind == "work" && all[4].bad && all[4].work == "w2");
+        assert_eq!(all.iter().map(|n| (n.group.as_str(), n.number)).collect::<Vec<_>>(), [("agents", 24), ("reviews", 3), ("reviews", 4), ("reviews", 7), ("reviews", 10), ("yours", 6), ("yours", 9), ("answers", 22), ("new", 1), ("new", 20)]);
+        assert!(all[5].kind == "work" && all[5].bad && all[5].work == "w2");
+        // Whoever asked for changes is told when they come, and not before. Whoever answered with commits is left alone.
+        assert_eq!((all[4].state.as_str(), all[4].why.as_str()), ("back", "piet pushed new commits after your request"));
         // Put aside until something changes.
-        let aside = BTreeMap::from([(all[7].key(), all[7].stamp())]);
+        let aside = BTreeMap::from([(all[8].key(), all[8].stamp())]);
         assert!(!list(&now, &aside).iter().any(|n| n.number == 1));
         let mut later = now.clone();
         later.pulls[0].updated = "2026-12-27T10:00:00Z".into();
@@ -177,6 +212,20 @@ mod tests {
         // Somebody who only reads along isn't told about everything that is new.
         later.permission = "READ".into();
         assert!(list(&later, &aside).iter().all(|n| n.group != "new"));
+    }
+
+    #[test]
+    fn counts_what_came_after() {
+        let c = |sha: &str| crate::gh::Commit { sha: sha.into(), ..Default::default() };
+        let mut p = Pull { author: "piet".into(), head: "c".into(), reviewed: "a".into(), my_word: "changes".into(), recent: vec![c("a"), c("b"), c("c")], ..Default::default() };
+        assert_eq!(pull(&p, true, None).unwrap().2, "piet pushed 2 new commits after your request");
+        p.reviewed = "b".into();
+        assert_eq!(pull(&p, true, None).unwrap().2, "piet pushed 1 new commit after your request");
+        // Words instead of commits are an answer too.
+        (p.reviewed, p.decision, p.my_word_at, p.last_by, p.last_at) = ("c".into(), "changes".into(), "2026-12-26T10:00:00Z".into(), "piet".into(), "2026-12-26T11:00:00Z".into());
+        assert_eq!(pull(&p, true, None).unwrap().1, "replied");
+        p.last_by = "joan".into();
+        assert!(pull(&p, true, None).is_none());
     }
 
     #[test]

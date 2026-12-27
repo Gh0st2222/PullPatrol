@@ -17,9 +17,9 @@ function audit() {
     if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth && !e.closest('.code, pre, .table') && !e.matches('input, textarea, select, .code')) {
       if (scrolls(s.overflowX) && s.overflowX !== 'visible') say('scrolls sideways', e, ` by ${e.scrollWidth - e.clientWidth}`);
       else if (/hidden|clip/.test(s.overflowX) && s.textOverflow !== 'ellipsis' && s.webkitLineClamp === 'none' && !e.matches('html, body')) say('cut off inside', e, ` by ${e.scrollWidth - e.clientWidth}`);
-      else if (e.matches('button, .tag')) say('text sticks out of', e, ` by ${e.scrollWidth - e.clientWidth}`);
+      else if (e.matches('button, .tag, .chip, .badge')) say('text sticks out of', e, ` by ${e.scrollWidth - e.clientWidth}`);
     }
-    if (e.matches('.btn, .tag, .tabs button, .set nav button, nav .item, .only button, .states button, .seg button') && !e.querySelector('small:not(.tabs small)')) {
+    if (e.matches('.btn, .tag, .chip, .badge, .group h3, .tabs button, .set nav button, nav .item, .only button, .states button, .seg button') && !e.querySelector('small:not(.tabs small)')) {
       const range = document.createRange(); range.selectNodeContents(e);
       const lines = new Set([...range.getClientRects()].filter((r) => r.width > 1 && r.height > 6).map((r) => Math.round((r.top + r.height / 2) / 8))); if (lines.size > 1 && Math.max(...lines) - Math.min(...lines) > 1) say('breaks into two lines', e);
     }
@@ -49,7 +49,7 @@ function audit() {
   // Nothing may push the whole window away: neither the page nor a part of it that isn't meant to scroll.
   for (const e of [document.documentElement, ...document.querySelectorAll('body, #app, .shell, main, .detail, .list')]) if (e.scrollTop || e.scrollLeft) { say('was pushed away', e, ` by ${e.scrollTop + e.scrollLeft}`); e.scrollTop = e.scrollLeft = 0; }
   for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < Math.min(rs.length, i + 40); j++) {
-    const [a, p] = rs[i], [b, q] = rs[j]; if (a.contains(b) || b.contains(a) || a.closest('.item') && a.closest('.item') === b.closest('.item') || a.closest('.code') || a.closest('.toast') || b.closest('.toast')) continue;
+    const [a, p] = rs[i], [b, q] = rs[j]; if (a.contains(b) || b.contains(a) || a.closest('.item') && a.closest('.item') === b.closest('.item') || a.closest('.code') || !a.closest('.group') !== !b.closest('.group') || a.closest('.toast') || b.closest('.toast')) continue;
     if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2) say('on top of each other', a, ` and ${name(b)}`);
   }
   return out;

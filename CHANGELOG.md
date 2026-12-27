@@ -1,5 +1,18 @@
 # Changes
 
+## 0.3.0
+
+- Lists are split by whose turn it is: Your turn, Ready to merge, Not reviewed yet, Waiting for others, Drafts. Issues, agents and the inbox have parts too. Each part can be folded and stays that way.
+- Each row has a sign, a colour and a sentence that says how it stands, for example "joan pushed 2 new commits after your request". Press `?` to see what the signs and colours mean.
+- Drafts have their own part, a dashed sign and a Draft badge.
+- The page of a pull request says at the top whether it is open, a draft, merged or closed, what happened last, and offers the next step, such as **See what is new**. Below stand who approved or asked for changes, checks and conflicts.
+- Commits stand between the comments of a conversation, so you see what was pushed after which request.
+- Findings are sorted by weight, each in its own frame.
+- Only the button for the next step is purple.
+- Fixed: your own pull requests still said "Changes are asked for" after you had pushed the fix.
+- Fixed: approvals and requests for changes didn't show in repositories without rules for branches.
+- Fixed: the list and the page gave different times for the same pull request.
+
 ## 0.2.0
 
 - Updates: PullPatrol tells you when a new version is out, shows what is new, and installs it with one click. The download is compared with what GitHub says about it.

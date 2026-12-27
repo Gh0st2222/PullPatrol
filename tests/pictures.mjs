@@ -3,7 +3,7 @@ const theme = process.env.THEME ?? 'night', name = theme === 'day' ? 'light' : '
 export const options = { settings: { theme } };
 export default async (t) => {
   await t.size(1280, 800); await t.sees('Speed up the build');
-  await t.click('nobody has looked at'); await t.click('Review', '.list footer .btn'); await t.until("document.querySelectorAll('.rows .lamps svg:is(.pass, .fail, .concerns)').length === 12", 40000);
+  await t.click('Select the'); await t.click('Review', '.list footer .btn'); await t.until("document.querySelectorAll('.rows .lamps svg:is(.pass, .fail, .concerns)').length === 12", 40000);
   await t.click('Show the time until', '.item .open'); await t.sees('The AI would ask for changes'); await t.until("document.querySelector('.by img')?.naturalWidth"); await t.shot(`review-${name}`);
   await t.key('i'); await t.sleep(1500); await t.shot(`inbox-${name}`); await t.key('1'); await t.click('Show the time until', '.item .open'); await t.sees('The AI would ask for changes');
   await t.click('Media', '.tabs button'); await t.sleep(400); await t.click('docs/screen.png', '.shots button'); await t.sleep(400); await t.shot(`viewer-${name}`); await t.key('Escape');

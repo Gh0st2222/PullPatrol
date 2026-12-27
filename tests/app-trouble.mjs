@@ -26,7 +26,7 @@ export default async (t) => {
   t.edit((w) => { w.pulls.find((p) => p.number === 12).headRefOid = t.world.heads[15]; });
   await t.key('a'); await t.click('Approve', '.sheet .btn'); await t.sees('There are newer commits'); await t.shot('82-newer');
   t.check('an approval for old commits is refused', t.posted().length === 0, JSON.stringify(t.posted()));
-  await t.key('Escape'); await t.key('F5'); await t.sees('New commits since the review'); await t.sees('There are newer commits.'); await t.shot('83-old');
+  await t.key('Escape'); await t.key('F5'); await t.sees('since the AI looked'); await t.sees('There are newer commits.'); await t.shot('83-old');
   t.check('the lamps are rings now', await t.js("document.querySelectorAll('.item.on .lamps svg.old').length") === 3);
 
   t.edit((w) => { w.offline = true; }); await t.key('2'); await t.key('F5'); await t.sees("GitHub didn't answer"); await t.shot('84-offline');
