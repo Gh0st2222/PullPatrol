@@ -5,6 +5,10 @@ Push-Location $PSScriptRoot
 $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
 $flags = $env:CARGO_ENCODED_RUSTFLAGS
 $plain = @("--remap-path-prefix=$cargo=cargo", "--remap-path-prefix=$PSScriptRoot=pullpatrol")
+# Libraries in C do the same in their assertions, which a release has no use for.
+$c, $cpp = $env:CFLAGS, $env:CXXFLAGS
+$env:CFLAGS = "$c -DNDEBUG".Trim()
+$env:CXXFLAGS = "$cpp -DNDEBUG".Trim()
 $target = $env:CARGO_TARGET_DIR
 $out = if ($target) { $target } else { Join-Path $PSScriptRoot 'target' }
 try {
@@ -29,5 +33,11 @@ try {
     } finally { Pop-Location }
     cargo build --release -p patrol-cli
     if ($LASTEXITCODE) { throw 'The terminal tool could not be built.' }
+    foreach ($exe in "$out/release/PullPatrol.exe", "$out/avx2/release/PullPatrol.exe", "$out/release/patrol.exe") {
+        $bytes = [IO.File]::ReadAllBytes($exe)
+        # A text in UTF-16 can begin at an even or an odd place.
+        $texts = [Text.Encoding]::GetEncoding(28591).GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+        foreach ($text in $texts) { if ($text.IndexOf($HOME, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$exe holds the path of your home folder." } }
+    }
     Get-ChildItem $out/release/bundle/nsis/*.exe, $out/release/PullPatrol.exe, $out/avx2/release/PullPatrol.exe, $out/release/patrol.exe | Select-Object FullName, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }
-} finally { $env:CARGO_ENCODED_RUSTFLAGS = $flags; $env:CARGO_TARGET_DIR = $target; Pop-Location }
+} finally { $env:CFLAGS, $env:CXXFLAGS = $c, $cpp; $env:CARGO_ENCODED_RUSTFLAGS = $flags; $env:CARGO_TARGET_DIR = $target; Pop-Location }
