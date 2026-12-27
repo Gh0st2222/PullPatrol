@@ -3,7 +3,7 @@
 use patrol_core::ghost_core::config::write_atomic;
 use patrol_core::ghost_core::util::home;
 use serde::{Deserialize, Serialize};
-use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow, Window};
+use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
 struct Frame {
@@ -18,7 +18,7 @@ fn file() -> std::path::PathBuf {
     home().join("window.json")
 }
 
-pub fn keep(w: &Window) {
+pub fn keep(w: &WebviewWindow) {
     let full = w.is_maximized().unwrap_or(false);
     let old: Option<Frame> = std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let (Ok(p), Ok(s)) = (w.outer_position(), w.inner_size()) else { return };

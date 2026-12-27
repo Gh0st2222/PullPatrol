@@ -11,10 +11,11 @@ use crate::store::{self, Book, Choices, Drafts, Key, Own};
 use crate::talk::{self, Talk, Turn};
 use crate::triage::{self, Triage};
 use crate::tripwire::{self, Wire};
+use crate::update::{self, Update};
 use crate::watch::{self, Need};
 use crate::work::{self, Echo, Stage, Work};
 use crate::{media, rules, spend};
-use anyhow::{anyhow, bail, ensure};
+use anyhow::{anyhow, bail, ensure, Context};
 use ghost_core::config::Mode;
 use ghost_core::engine::{Event, Kind};
 use ghost_core::util::{home, now_ms};
@@ -45,7 +46,9 @@ pub enum News {
     /// GitHub was asked what is open. `changed` are the repositories where something is different now.
     Looked { at: i64, trouble: String, changed: Vec<String> },
     /// There is a newer version of the app.
-    Update { version: String, url: String },
+    Update { update: Update },
+    /// How much of its installer is here, from 0 to 1.
+    UpdatePart { part: f64 },
 }
 
 /// A change with the commit it branched off from.
@@ -89,6 +92,8 @@ pub struct Patrol {
     nudge: tokio::sync::Notify,
     looking: tokio::sync::Mutex<()>,
     cleaning: tokio::sync::Mutex<()>,
+    update: Mutex<Option<Update>>,
+    updating: tokio::sync::Mutex<()>,
     sink: Sink,
 }
 
@@ -173,6 +178,8 @@ impl Patrol {
             nudge: Default::default(),
             looking: Default::default(),
             cleaning: Default::default(),
+            update: Default::default(),
+            updating: Default::default(),
             sink,
         })
     }
@@ -1051,6 +1058,8 @@ impl Patrol {
     /// Looks at GitHub every few minutes, cleans up twice a day, and asks for a new version once a day. Runs as long as the app does.
     pub async fn keep_watch(self: Arc<Self>) {
         let (mut cleaned, mut asked) = (None::<Instant>, None::<Instant>);
+        // The installer of the last update has done its work.
+        update::clean();
         let due = |last: Option<Instant>, hours: u64| last.is_none_or(|t| t.elapsed() > Duration::from_secs(hours * 3600));
         loop {
             self.look().await;
@@ -1061,7 +1070,7 @@ impl Patrol {
             let c = self.choices();
             if c.updates && due(asked, 24) {
                 asked = Some(Instant::now());
-                self.look_for_update().await;
+                let _ = self.check_update().await;
             }
             let pause = std::env::var("PULLPATROL_WATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(if c.watch == 0 { 12 * 3600 } else { c.watch as u64 * 60 });
             tokio::select! { _ = tokio::time::sleep(Duration::from_secs(pause)) => {}, _ = self.nudge.notified() => {} }
@@ -1176,12 +1185,24 @@ impl Patrol {
         b.save()
     }
 
-    async fn look_for_update(&self) {
-        let Ok(v) = gh::rest("GET", "repos/Gh0st2222/PullPatrol/releases/latest", None).await else { return };
-        let (version, url) = (gh::s(&v["tag_name"]), gh::s(&v["html_url"]));
-        if watch::newer(&version, env!("CARGO_PKG_VERSION")) {
-            (self.sink)(News::Update { version: version.trim_start_matches('v').into(), url });
+    /// Asks GitHub for a newer version, and tells the window about it.
+    pub async fn check_update(&self) -> anyhow::Result<Option<Update>> {
+        let u = update::newest().await?;
+        *self.update.lock().unwrap() = u.clone();
+        if let Some(update) = u.clone() {
+            (self.sink)(News::Update { update });
         }
+        Ok(u)
+    }
+    /// The newer version that was found, if any.
+    pub fn update(&self) -> Option<Update> {
+        self.update.lock().unwrap().clone()
+    }
+    /// Gets its installer. Nothing is started yet.
+    pub async fn get_update(&self) -> anyhow::Result<PathBuf> {
+        let u = self.update().context("There is no newer version.")?;
+        let _hold = self.updating.lock().await;
+        update::download(&u, |part| (self.sink)(News::UpdatePart { part })).await
     }
 
     // ---- space on the drive

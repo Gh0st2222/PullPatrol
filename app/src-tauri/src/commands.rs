@@ -11,12 +11,13 @@ use patrol_core::review::Review;
 use patrol_core::storage::Use;
 use patrol_core::store::{Choices, Own};
 use patrol_core::talk::Talk;
+use patrol_core::update::Update;
 use patrol_core::watch::Need;
 use patrol_core::work::Work;
 use patrol_core::{media, post, spend, Patrol};
 use serde_json::{json, Value};
 use std::path::Path;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 
 type Res<T> = Result<T, String>;
@@ -30,7 +31,7 @@ fn slug(s: &str) -> Res<Slug> {
 
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        boot, ready, quit, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
+        boot, ready, quit, running, update_check, update_get, update_run, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
         send_back, go_on, push_more, work_page, answer, set_mode, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
     ]
 }
@@ -42,8 +43,14 @@ fn settings(p: &Patrol) -> Value {
 
 #[tauri::command]
 async fn boot(app: State<'_, App>) -> Res<Value> {
-    let (p, account) = (&app.patrol, gh::account().await);
-    Ok(json!({"account": account, "book": p.book(), "settings": settings(p), "works": p.works(), "drafts": p.drafts(), "version": env!("CARGO_PKG_VERSION"), "home": patrol_core::ghost_core::util::home()}))
+    let (p, book) = (&app.patrol, app.patrol.book());
+    // Whoever was signed in the last time gets the window at once. Whether that is still so is asked afterwards.
+    let known = book.repos.iter().find(|r| r.name == book.open).or(book.repos.first()).map(|r| r.viewer.clone()).filter(|v| !v.is_empty());
+    let account = match known.clone() {
+        Some(user) => Account { git: true, gh: true, user: Some(user), trouble: None },
+        None => gh::account().await,
+    };
+    Ok(json!({"account": account, "guess": known.is_some(), "update": p.update(), "fast": cfg!(target_feature = "avx2"), "book": p.book(), "settings": settings(p), "works": p.works(), "drafts": p.drafts(), "version": env!("CARGO_PKG_VERSION"), "home": patrol_core::ghost_core::util::home()}))
 }
 
 /// The window stays hidden until the interface has drawn itself, so it never flashes white.
@@ -53,7 +60,40 @@ async fn ready(w: WebviewWindow) -> Res<()> {
 }
 #[tauri::command]
 async fn quit(app: AppHandle) {
+    leave(&app);
+}
+fn leave(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        crate::frame::keep(&w);
+    }
     app.exit(0);
+}
+/// How many reviews and agents are at work.
+#[tauri::command]
+async fn running(app: State<'_, App>) -> Res<usize> {
+    Ok(app.patrol.running())
+}
+
+// ---- newer versions
+
+#[tauri::command]
+async fn update_check(app: State<'_, App>) -> Res<Option<Update>> {
+    app.patrol.check_update().await.map_err(e)
+}
+/// Downloads and checks the installer. The window hears how far it is.
+#[tauri::command]
+async fn update_get(app: State<'_, App>) -> Res<()> {
+    let p = app.patrol.get_update().await.map_err(e)?;
+    *app.installer.lock().unwrap() = Some(p);
+    Ok(())
+}
+/// Starts the installer that was checked just before, and makes room for it. It opens the new version when it is done.
+#[tauri::command]
+async fn update_run(app: AppHandle) -> Res<()> {
+    let p = app.state::<App>().installer.lock().unwrap().take().ok_or("The update has to be downloaded first.")?;
+    std::process::Command::new(&p).args(["/P", "/R", "/UPDATE"]).spawn().map_err(|x| format!("The installer couldn't be started: {x}"))?;
+    leave(&app);
+    Ok(())
 }
 
 // ---- GitHub

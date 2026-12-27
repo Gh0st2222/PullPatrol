@@ -10,7 +10,11 @@ You need Windows 10 or 11 with:
 .\build.ps1
 ```
 
-builds the interface, the app, the installer and the terminal tool. You find them in `target\release`: `PullPatrol.exe`, `patrol.exe` and `bundle\nsis\PullPatrol_0.1.0_x64-setup.exe`. The installer isn't signed, so Windows asks before it starts it.
+builds the interface, the app, the installer and the terminal tool. You find them in `target\release`: `PullPatrol.exe`, `patrol.exe` and `bundle\nsis\PullPatrol_<version>_x64-setup.exe`. The installer isn't signed, so Windows asks before it starts it.
+
+The app is built twice, once for all 64-bit processors and once for those with AVX2 (in `target\avx2`). The installer carries both and keeps the one that suits the processor. It needs no AVX2 itself. With `/NOAVX2` it takes the version for all.
+
+The app finds a new version by its release on GitHub: a tag like `v0.2.0` that isn't a draft or a pre-release, with the installer under the name it was built with.
 
 While you work on it:
 

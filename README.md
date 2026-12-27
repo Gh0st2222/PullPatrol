@@ -35,9 +35,11 @@ Some signs are found by plain code, before any AI: downloads that run at once, s
 
 ## Decide fast
 
-**Approve**, **Request changes**, **Comment**, **Decline** and **Merge** are always at the bottom, and each has a key. The text for the author is already written, with remarks on the right lines. You read it, change it, and send it. Nothing is ever posted without your click.
+**Approve**, **Request changes**, **Comment**, **Decline** and **Merge** are always at the bottom, and each has a key. The text for the author is already written, with remarks on the right lines. All remarks are ticked, and marked if the AI wasn't certain. You read it, change it, take out what you don't want, and send it. Nothing is ever posted without your click.
 
 Click the plus sign next to a line to write a remark of your own, with other code if you like. The author can take suggested code over with one click, yours and the AI's. What you type is kept until you send it, also after closing the app.
+
+On your own pull request, where GitHub takes no request for changes, **Copy the problems** puts everything a review found into one text that you can give to any other AI.
 
 When the author pushes again, **New since your review** shows only what is new, and the next AI review says which earlier problems are solved. Under **Ask** you can ask the AI anything about the change. Only you see that.
 
@@ -78,13 +80,15 @@ When reviewers comment on the pull request or a check fails, press **Continue**.
 
 You need Windows 10 or 11, [Git](https://git-scm.com/downloads/win), [GitHub CLI](https://cli.github.com), and a key for an AI service, or models on your own computer with Ollama or LM Studio. Get the installer from the [latest release](https://github.com/Gh0st2222/PullPatrol/releases/latest), or [build it yourself](docs/BUILDING.md). The installer isn't signed, so Windows may warn you: choose **More info** and **Run anyway**. The first screen helps with the rest.
 
+PullPatrol tells you when a new version is out, shows what is new, and installs it with one click. The installer brings two builds, one of them for processors with AVX2, and picks the one that suits your computer.
+
 | Key | |
 |---|---|
 | `I` | Inbox |
 | `1` `2` `3` | Pull requests, issues, agents |
 | `J` `K` | Next and previous |
 | `R` | Review a pull request, look into an issue |
-| `A` `X` `C` | Approve, request changes, comment |
+| `A` `X` `C` | Approve, request changes (on your own: copy the problems), comment |
 | `F` | Give an issue to an agent |
 | `/` | Find |
 
@@ -98,9 +102,10 @@ There is also `patrol` for the terminal, for example `patrol review owner/repo#1
 - **Agents do run code.** To test a fix, an agent runs commands from the repository on your computer, with your rights. That isn't a sandbox. Risky commands ask first, and you can have every command ask.
 - **Costs.** Settings show what the AI has cost, by day, month and repository, and you can set a limit per month.
 - **Space on your drive.** Repositories are copied without their old file versions, and copies you haven't used for long go when a limit is reached. Settings show what takes how much, and a button cleans up. When you uninstall, tick **Delete the application data** and nothing stays.
+- **Updates.** PullPatrol asks GitHub for a new version when it starts and once a day. You can switch that off. Nothing is installed without your click, and a download that isn't exactly the file GitHub describes is thrown away.
 - **An AI can be wrong.** Three green lamps are advice, not a guarantee.
 
-This is the first version. It can't change someone else's pull request, and it only knows GitHub and Windows.
+It can't change someone else's pull request, and it only knows GitHub and Windows.
 
 ## Licence
 

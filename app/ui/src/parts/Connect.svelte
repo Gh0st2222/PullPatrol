@@ -60,7 +60,7 @@
 
 {#if open}
   <form onsubmit={connect}>
-    <button type="button" class="back" onclick={() => show(null)}><Icon name="left" size={14} />{open.name && open.id ? open.name : 'Another server'}</button>
+    <button type="button" class="return" onclick={() => show(null)}><Icon name="left" size={14} />{open.name && open.id ? open.name : 'Another server'}</button>
     {#if !open.id || open.own}
       <label>Name<input class="field" bind:value={open.name} maxlength="40" placeholder="My server" spellcheck="false" use:grab /></label>
     {/if}
@@ -112,17 +112,17 @@
   .mine { border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; margin-bottom: 18px; }
   .mine .row { width: 100%; border-radius: 0; padding: 0 12px; min-height: 42px; gap: 10px; } .mine .row + .row { border-top: 1px solid var(--line); } .mine :global(svg) { color: var(--faint); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--add); flex: none; }
-  .head { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 20px; margin-bottom: 9px; } .head .field { width: 210px; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; min-height: 20px; margin-bottom: 9px; } .head .field { width: 210px; }
   .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
   .kinds button { padding: 9px 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); text-align: left; }
   .kinds button:hover { background: var(--hover); }
   b { font-weight: 600; } .kinds b { display: block; } small { color: var(--faint); font-size: 0.93em; }
-  .back { display: flex; align-items: center; gap: 7px; margin: 0 0 15px -5px; padding: 3px 8px 3px 4px; border-radius: 7px; font-weight: 600; } .back:hover { background: var(--hover); }
+  .return { display: flex; align-items: center; gap: 7px; margin: 0 0 15px -5px; padding: 3px 8px 3px 4px; border-radius: 7px; font-weight: 600; } .return:hover { background: var(--hover); }
   label, .lab { display: block; font-weight: 550; margin-bottom: 13px; } .lab { margin-bottom: 6px; } label .field { font-weight: 400; margin-top: 6px; }
-  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; margin-bottom: 13px; } .seg button { height: 30px; padding: 0 12px; color: var(--soft); } .seg button + button { border-left: 1px solid var(--line); } .seg .on { background: var(--press); color: var(--text); font-weight: 550; }
+  .seg { display: inline-flex; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; margin-bottom: 13px; } .seg button { height: 30px; padding: 0 12px; color: var(--soft); } .seg button + button { border-left: 1px solid var(--line); } .seg .on { background: var(--press); color: var(--text); font-weight: 550; }
   .check { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
-  .line { display: flex; gap: 8px; align-items: center; margin-bottom: 13px; }
+  .line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 13px; }
   p { margin: 0 0 12px; overflow-wrap: anywhere; } .bad { color: var(--danger); } .ok { color: var(--add); } .danger { color: var(--danger); }
   .hint { color: var(--faint); } .link { text-decoration: underline; text-underline-offset: 3px; color: var(--soft); } .link:hover { color: var(--text); }
-  @media (max-width: 620px) { .kinds { grid-template-columns: 1fr; } }
+  @container cover (max-width: 48em) { .kinds { grid-template-columns: 1fr; } }
 </style>

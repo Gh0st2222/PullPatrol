@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { blob, isPicture, isVideo } from '../lib/html';
   import { inline, highlightLines, language } from '../lib/md';
   import { app } from '../lib/store.svelte';
@@ -13,6 +14,17 @@
   const kinds: Record<string, string> = { added: 'New', removed: 'Removed', renamed: 'Renamed' };
   const long = (f: DiffFile) => f.added + f.removed > 700 || /(\.lock|lock\.(json|yaml)|\.min\.\w+|\.map|\.snap|go\.sum)$/.test(f.path);
   const open = (f: DiffFile) => !(shut[f.path] ?? long(f));
+  const size = (f: DiffFile) => f.hunks.reduce((n, h) => n + h.lines.length + 1, 0);
+  /** A large change is drawn piece by piece, so that the window never stands still. The first files are there at once. */
+  let drawn = $state<Record<string, boolean>>({});
+  const next = (room: number) => { for (const f of files) { if (drawn[f.path] || !open(f)) continue; drawn[f.path] = true; if ((room -= size(f)) <= 0) return true; } return false; };
+  $effect.pre(() => {
+    void files;
+    let id = 0;
+    const more = () => { if (next(400)) id = requestIdleCallback(more, { timeout: 250 }); };
+    untrack(() => { if (next(700)) id = requestIdleCallback(more, { timeout: 250 }); });
+    return () => cancelIdleCallback(id);
+  });
   const colours = new Map<DiffFile, string[][]>();
   /** Coloured line by line, once. Each version is coloured as a whole, so that comments over several lines come out right. */
   function lines(f: DiffFile): string[][] {
@@ -55,6 +67,7 @@
     const g = app.goto;
     if (!g || !box) return;
     shut[g.path] = false;
+    drawn[g.path] = true;
     requestAnimationFrame(() => {
       const f = box?.querySelector(`[data-path="${CSS.escape(g.path)}"]`), l = g.line ? f?.querySelector(`[data-line="${g.line}"]`) : null;
       (l ?? f)?.scrollIntoView({ block: l ? 'center' : 'start' });
@@ -75,7 +88,7 @@
     {@const media = isPicture(f.path) || isVideo(f.path)}
     <article data-path={f.path}>
       <header>
-        <button class="fold" aria-expanded={open(f)} onclick={() => (shut[f.path] = open(f))}><Icon name={open(f) ? 'down' : 'right'} size={13} /><span class="mono name">{f.from && f.from !== f.path ? `${f.from} → ` : ''}{f.path}</span></button>
+        <button class="fold" aria-expanded={open(f)} onclick={() => { shut[f.path] = open(f); drawn[f.path] = true; }}><Icon name={open(f) ? 'down' : 'right'} size={13} /><span class="mono name">{f.from && f.from !== f.path ? `${f.from} → ` : ''}{f.path}</span></button>
         {#if kinds[f.kind]}<span class="tag">{kinds[f.kind]}</span>{/if}
         {#if !f.binary}<span class="ok n">+{f.added}</span><span class="bad n">−{f.removed}</span>{/if}
       </header>
@@ -93,7 +106,8 @@
         {/if}
         {#if f.binary && !media}<p class="faint quiet">This file isn't text, so there is nothing to show.</p>
         {:else if !f.hunks.length && !f.binary}<p class="faint quiet">{f.kind === 'renamed' ? 'Only the name changed.' : f.mode ? 'Only the rights of the file changed.' : 'The file is empty.'}</p>{/if}
-        {#if f.hunks.length}
+        {#if f.hunks.length && !drawn[f.path]}<div class="code" style:height="{size(f) * 1.6}em"></div>
+        {:else if f.hunks.length}
           {@const c = lines(f)}
           <div class="code select">
             {#each f.hunks as h, i}

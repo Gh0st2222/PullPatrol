@@ -15,7 +15,7 @@ mkdirSync(home, { recursive: true }); writeFileSync(`${dir}/.pullpatrol-test`, '
 const world = build(dir, home, fake);
 const edit = (f) => { const w = JSON.parse(readFileSync(`${home}/gh.json`, 'utf8')); f(w); writeFileSync(`${home}/gh.json`, JSON.stringify(w)); };
 opts.world?.(edit);
-if (!opts.fresh) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [{ name: 'ann/tide-clock', about: 'Shows when the water is high', private: false, branch: 'main', permission: 'ADMIN', viewer: 'ann', merges: ['squash', 'merge', 'rebase'], labels: [['bug', 'd73a4a'], ['feature', 'a2eeef'], ['question', 'd876e3']].map(([name, color]) => ({ name, color })) }], open: 'ann/tide-clock', choices: opts.choices ?? {}, ...opts.book }));
+if (!opts.fresh) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [{ name: 'ann/tide-clock', about: 'Shows when the water is high', private: false, branch: 'main', permission: 'ADMIN', viewer: 'ann', merges: ['squash', 'merge', 'rebase'], labels: [['bug', 'd73a4a'], ['feature', 'a2eeef'], ['question', 'd876e3']].map(([name, color]) => ({ name, color })) }], open: 'ann/tide-clock', choices: opts.choices ?? {}, since: 1, ...opts.book }));
 if (opts.settings) writeFileSync(`${home}/settings.json`, JSON.stringify(opts.settings));
 // With options.real the window talks to GitHub itself, through the signed-in `gh`. Only for a repository made for tests.
 if (opts.real) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [], open: '', choices: {} }));
@@ -58,7 +58,7 @@ const codes = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38, Arrow
 export const t = {
   dir, home, world, env, edit, sleep, send, errors, port: fake,
   js: async (code) => { const r = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'failed: ' + code); return r.result.value; },
-  until: async (code, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await t.js(`!!(${code})`)) return true; await sleep(60); } t.check('waiting for ' + code, false); return false; },
+  until: async (code, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await t.js(`!!(${code})`)) return true; await sleep(60); } t.check('waiting for ' + code, false); if (t.bad === 1) await t.shot('failed').catch(() => {}); return false; },
   sees: (text, ms) => t.until(`document.body.innerText.includes(${JSON.stringify(text)})`, ms),
   has: (text) => t.js(`document.body.innerText.includes(${JSON.stringify(text)})`),
   size: (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: +(process.env.SCALE ?? 1), mobile: false }),
@@ -70,7 +70,9 @@ export const t = {
   key: async (key, mod = 0) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key.length === 1 && /[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : key, windowsVirtualKeyCode: codes[key] ?? key.toUpperCase().charCodeAt(0), modifiers: mod, ...(type === 'keyDown' && key.length === 1 && !mod ? { text: key } : type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}) }); await sleep(90); },
   /** Everything that was changed on GitHub so far. */
   posted: () => existsSync(`${home}/gh.log`) ? readFileSync(`${home}/gh.log`, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [],
-  restart: async () => { app.kill(); await sleep(900); app = spawn(resolve(exe), [], { env, stdio: 'ignore' }); await attach(); await t.until("document.querySelector('main, .page')"); },
+  restart: async () => { app.kill(); await sleep(900); app = spawn(resolve(exe), [], { env, stdio: 'ignore' }); await attach(); await t.until("document.querySelector('main, .page')"); await t.shown(); },
+  /** Input gets lost in the moment in which the window appears, sooner than anybody could press a key. */
+  shown: async () => { await t.until("performance.getEntriesByType('resource').some((x) => x.name.endsWith('/ready') && x.responseEnd)"); await sleep(250); },
   /** Notifications Windows would have shown. */
   notices: () => existsSync(`${dir}/notices.txt`) ? readFileSync(`${dir}/notices.txt`, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [],
   /** Whether the model was ever sent this text. */
@@ -84,7 +86,7 @@ export const t = {
   check: (name, ok, more = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok || !more ? '' : `: ${more}`)); if (!ok) t.bad++; },
 };
 await attach();
-try { await t.until("document.querySelector('main, .page')"); await t.size(1440, 900); await plan.default(t); } catch (e) { console.log('FAIL', e.stack); t.bad++; }
+try { await t.until("document.querySelector('main, .page')"); await t.shown(); await t.size(1440, 900); await plan.default(t); } catch (e) { console.log('FAIL', e.stack); t.bad++; }
 const p = await (await fetch(`http://127.0.0.1:${fake}/problems`)).json(); if (p.length) (console.log('model server:', p), (t.bad += p.length));
 if (errors.length) { console.log('page errors:', [...new Set(errors)]); t.bad++; }
 console.log(`${t.bad} problems`);

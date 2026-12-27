@@ -7,6 +7,7 @@
   import Lamps from './Lamps.svelte';
   import Prose from './Prose.svelte';
   import Say from './Say.svelte';
+  import Sheet from './Sheet.svelte';
   import Talk from './Talk.svelte';
 
   const page = $derived(app.issue), i = $derived(page?.issue);
@@ -32,6 +33,7 @@
     if (!text) text = look === 'fresh' && (s === 'comment' ? t!.next !== 'close' : t!.next === 'close') ? t!.draft : '';
   }
   async function send() {
+    if (busy || (sheet === 'comment' && !text.trim())) return;
     busy = true;
     error = '';
     const number = i!.number;
@@ -128,14 +130,14 @@
   </footer>
 
   {#if sheet}
-    <div class="back"><div class="sheet" role="dialog" aria-label={sheet === 'close' ? 'Close this issue' : 'Comment'} tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') sheet = null; if (e.key === 'Enter' && e.ctrlKey) send(); }}>
+    <Sheet label={sheet === 'close' ? 'Close this issue' : 'Comment'} close={() => (sheet = null)} {send}>
       <h2>{sheet === 'close' ? 'Close this issue' : 'Comment on this issue'}</h2>
       <p class="soft" style="margin: 2px 0 13px">#{i.number} {i.title}</p>
       <textarea class="field" rows="7" use:grab bind:value={text} oninput={() => app.keep(kept, text)} placeholder={sheet === 'close' ? 'Say why (optional)' : 'What do you want to say?'} aria-label="Message"></textarea>
       {#if sheet === 'close'}<div class="why" role="radiogroup" aria-label="Reason">{#each [['completed', 'It is done'], ['not_planned', "It won't be done"]] as [id, name]}<button role="radio" aria-checked={reason === id} class:on={reason === id} onclick={() => (reason = id)}>{name}</button>{/each}</div>{/if}
       {#if error}<p class="bad select" role="alert">{error}</p>{/if}
       <div class="acts" style="margin-top: 15px"><button class="btn main" disabled={busy || (sheet === 'comment' && !text.trim())} onclick={send}>{busy ? 'Sending' : sheet === 'close' ? 'Close issue' : 'Send comment'}</button><button class="btn" onclick={() => (sheet = null)}>Cancel</button><span class="faint grow">Posted to GitHub as {app.account.user}.</span></div>
-    </div></div>
+    </Sheet>
   {/if}
 {/if}
 
@@ -152,5 +154,5 @@
   .twin { display: block; padding: 3px 0; } .twin:hover { text-decoration: underline; text-underline-offset: 3px; } .twin small { margin-left: 9px; }
   .label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; } .foot { font-size: 0.93em; margin-bottom: 22px; }
   .why { display: flex; gap: 7px; margin-top: 11px; } .why button { height: 31px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--soft); } .why .on { background: var(--press); color: var(--text); border-color: var(--text); }
-  @container detail (max-width: 620px) { .axes { grid-template-columns: 1fr; } .axis + .axis { border-left: 0; border-top: 1px solid var(--line); } }
+  @container detail (max-width: 44em) { .axes { grid-template-columns: 1fr; } .axis + .axis { border-left: 0; border-top: 1px solid var(--line); } }
 </style>

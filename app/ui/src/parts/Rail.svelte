@@ -43,5 +43,5 @@
   .n { color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
   .turn { min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--button); color: var(--button-text); font-size: 0.82em; font-weight: 650; display: grid; place-items: center; }
-  @media (max-width: 1080px) { .wide { display: none; } .repo, .item { justify-content: center; padding: 0; } .repo { border: 0; height: 36px; } .item { position: relative; } .turn, .dot { position: absolute; top: 2px; right: 0; transform: scale(0.85); } }
+  @container shell (max-width: 77em) { .wide { display: none; } .repo, .item { justify-content: center; padding: 0; } .repo { border: 0; height: 36px; } .item { position: relative; } .turn, .dot { position: absolute; top: 2px; right: 0; transform: scale(0.85); } }
 </style>

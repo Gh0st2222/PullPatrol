@@ -95,13 +95,13 @@
 </div>
 
 <style>
-  .viewer { position: fixed; inset: 0; z-index: 60; background: var(--side); display: flex; flex-direction: column; }
+  .viewer { position: fixed; inset: var(--bar) 0 0; z-index: 60; background: var(--side); display: flex; flex-direction: column; }
   header { display: flex; align-items: center; gap: 6px; height: 48px; padding: 0 12px 0 18px; border-bottom: 1px solid var(--line); } header span { font-weight: 600; } small { color: var(--faint); font-weight: 400; margin-left: 11px; }
   .stage { flex: 1; min-height: 0; overflow: hidden; display: grid; place-items: center; touch-action: none; outline: none; } .stage:active { cursor: grabbing; }
   .pics { display: flex; gap: 18px; width: max-content; } figure { margin: 0; } figcaption { text-align: center; color: var(--faint); margin-top: 7px; }
   img { display: block; max-width: none; background: repeating-conic-gradient(var(--raise) 0 25%, var(--bg) 0 50%) 0 0 / 20px 20px; user-select: none; } .big img { image-rendering: pixelated; }
   .over { position: relative; } .top { position: absolute; inset: 0; } .over b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
-  video { max-width: calc(100vw - 40px); max-height: calc(100vh - 130px); background: #000; border-radius: 6px; }
+  video { max-width: calc(100vw - 40px); max-height: calc(100vh - 182px); background: #000; border-radius: 6px; }
   .cutter { display: flex; align-items: center; justify-content: center; gap: 12px; height: 46px; color: var(--soft); } .cutter input { width: min(420px, 50vw); accent-color: var(--brand); }
   .step { position: absolute; top: 50%; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--float); border: 1px solid var(--line-strong); } .step:hover { background: var(--hover); } .l { left: 16px; } .r { right: 16px; }
 </style>

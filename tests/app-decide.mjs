@@ -17,7 +17,7 @@ export default async (t) => {
   await t.click('Merge', 'footer .btn'); await t.sees('Merge into main'); await t.shot('23-merge'); await t.click('Merge', '.sheet .btn'); await t.sees('is merged into main');
   t.check('merges the commit that was seen', t.posted().some((x) => /merge$/.test(x.path) && x.input?.sha === t.world.heads[15]), JSON.stringify(t.posted().at(-1)));
   await t.click('Draw the dial', '.item .open'); await t.sees('wants to change'); await t.sees('Conflicts with main');
-  t.check('own pull requests can only be commented or closed', await t.js("[...document.querySelectorAll('.detail > footer .btn')].filter(b => b.disabled).map(b => b.innerText.trim()).join()") === 'Approve,Request changes,Merge', await t.js("[...document.querySelectorAll('.detail > footer .btn')].filter(b => b.disabled).map(b => b.innerText.trim()).join()"));
+  t.check('own pull requests can only be commented or closed', await t.js("[...document.querySelectorAll('.detail > footer .btn')].filter(b => b.disabled).map(b => b.innerText.trim()).join()") === 'Approve,Copy the problems,Merge', await t.js("[...document.querySelectorAll('.detail > footer .btn')].filter(b => b.disabled).map(b => b.innerText.trim()).join()"));
   await t.key('c'); await t.type('I will finish this in January.'); await t.click('Send comment', '.sheet .btn'); await t.sees('Your comment is on GitHub');
   await t.click('Merged', '.states button'); await t.until("document.querySelector('.rows .item')"); await t.shot('24-merged');
   await t.restart(); await t.sees('Draw the dial'); await t.until("document.querySelectorAll('.rows .lamps svg.pass').length > 0"); t.check('lamps are still there after a restart', true);

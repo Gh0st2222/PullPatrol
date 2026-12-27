@@ -62,7 +62,7 @@ pub struct Own {
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: true, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, space: 5, drop_branch: true }
+        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: false, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, space: 5, drop_branch: true }
     }
 }
 
@@ -77,6 +77,8 @@ pub struct Book {
     pub own: BTreeMap<String, Own>,
     /// What was put out of the inbox, with its state at that time.
     pub aside: BTreeMap<String, String>,
+    /// How old this file is. Version 0.1.0 wrote none.
+    pub since: u32,
 }
 
 fn file() -> PathBuf {
@@ -105,7 +107,14 @@ impl Book {
                 let _ = std::fs::copy(file(), home().join("patrol.broken.json"));
             }
             Self::default()
-        })
+        }).renewed()
+    }
+    /// Version 0.1.0 said "an AI helped" by itself. From then on it's said only when somebody chooses it.
+    fn renewed(mut self) -> Self {
+        if self.since == 0 {
+            (self.since, self.choices.signature) = (1, false);
+        }
+        self
     }
     pub fn save(&self) -> anyhow::Result<()> {
         std::fs::create_dir_all(home())?;
@@ -195,4 +204,20 @@ pub fn drafts() -> Drafts {
 pub fn save_drafts(d: &Drafts) -> anyhow::Result<()> {
     std::fs::create_dir_all(home())?;
     write_atomic(&home().join("drafts.json"), &serde_json::to_vec(d)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ai_is_mentioned_only_when_chosen() {
+        assert!(!Choices::default().signature);
+        let old: Book = serde_json::from_str(r#"{"open":"a/b","choices":{"signature":true}}"#).unwrap();
+        let mut b = old.renewed();
+        assert!(!b.choices.signature && b.open == "a/b");
+        b.choices.signature = true;
+        let again: Book = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert!(again.renewed().choices.signature, "a choice made since then stays");
+    }
 }

@@ -55,6 +55,8 @@ impl Told {
                 Kind::Ask { ask } => (ask.id.clone(), String::new(), Notice { title: "An agent has a question".into(), text: ask.title.clone(), session: event.session.clone(), ..Default::default() }),
                 _ => return None,
             },
+            // Without a place to go, a click opens the page about the update.
+            News::Update { update: u } => ("update".into(), u.version.clone(), Notice { title: format!("PullPatrol {} is out", u.version), text: "See what is new, and install it with one click.".into(), ..Default::default() }),
             _ => return None,
         };
         let before = self.0.lock().unwrap().insert(key, state.clone());
@@ -122,6 +124,10 @@ mod tests {
         assert!(told.worth(&News::Review { review: Box::new(Review { work: "w".into(), state: State::Done, ..Default::default() }) }).is_none());
         let work = |stage| News::Work { work: Box::new(Work { id: "w".into(), stage, ..Default::default() }) };
         assert!(told.worth(&work(Stage::Ready)).is_some() && told.worth(&work(Stage::Ready)).is_none());
+        let mut new = patrol_core::update::Update::default();
+        new.version = "0.3.0".into();
+        let update = News::Update { update: new };
+        assert!(told.worth(&update).is_some_and(|n| n.title == "PullPatrol 0.3.0 is out") && told.worth(&update).is_none());
         assert!(told.worth(&work(Stage::Working)).is_none() && told.worth(&work(Stage::Ready)).is_some());
     }
 }

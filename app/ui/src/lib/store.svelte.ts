@@ -3,7 +3,9 @@ import { listen } from '@tauri-apps/api/event';
 import type { Account, Ask, DiffFile, Entry, Issue, IssuePage, Model, Need, Own, Page, Pull, PullPage, Remark, Repo, Review, Service, Settings, Shot, Since, Talk, Triage, Wire, Work } from './types';
 
 export type View = 'inbox' | 'pulls' | 'issues' | 'agents';
-export type SettingsPage = 'ai' | 'work' | 'repo' | 'news' | 'money' | 'space' | 'look';
+export type SettingsPage = 'ai' | 'work' | 'repo' | 'news' | 'money' | 'space' | 'look' | 'about';
+/** A newer version, and what its download page says about it. */
+export type Update = { version: string; url: string; notes: string; size: number };
 type Log = { entries: Entry[]; asks: Ask[]; plan: { text: string; status: string }[]; running: { call: string; name: string; args: any } | null; text: string };
 
 class App {
@@ -16,7 +18,7 @@ class App {
   repo = $derived(this.repos.find((r) => r.name === this.name));
 
   view = $state<View>('pulls');
-  sheet = $state<'settings' | 'repos' | 'claim' | null>(null);
+  sheet = $state<'settings' | 'repos' | 'claim' | 'update' | null>(null);
   pulls = $state<Page<Pull> | null>(null);
   issues = $state<Page<Issue> | null>(null);
   shown = $state({ pulls: 'open', issues: 'open' });
@@ -52,6 +54,7 @@ class App {
   inbox = $state<Need[]>([]);
   need = $state<Need | null>(null);
   looked = $state({ at: 0, trouble: '' });
+  looking = $state(false);
   /** What a search on GitHub found. It stands in for the list until it is closed. */
   found = $state<{ kind: 'pulls' | 'issues'; text: string; page: Page<any> | null; trouble: string } | null>(null);
   /** The commit a change branched off from. */
@@ -61,7 +64,11 @@ class App {
   drafts = $state<Record<string, any>>({});
   /** Downloads that run, by repository. */
   fetching = $state<Record<string, string>>({});
-  update = $state<{ version: string; url: string } | null>(null);
+  update = $state<Update | null>(null);
+  /** How much of it is here, from 0 to 1. */
+  got = $state(0);
+  /** Built for processors with AVX2. */
+  fast = $state(false);
   page_of = $state<SettingsPage>('ai');
 
   ready = $derived(this.account.git && this.account.gh && !!this.account.user && !!this.settings?.ready && this.repos.length > 0);
@@ -77,7 +84,13 @@ class App {
     setTimeout(() => { if (this.toast?.id === id) this.toast = null; }, bad ? 9000 : 4000);
   }
 
+  async copy(text: string, done = 'Copied.') {
+    try { await navigator.clipboard.writeText(text); this.say(done); return true; } catch { this.say("Windows didn't let PullPatrol copy that. Try it again.", true); return false; }
+  }
+
   async start() {
+    // The buttons in rendered texts have no code of their own.
+    document.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest?.('[data-copy]'); if (b) this.copy(b.closest('.code')?.querySelector('pre')?.textContent ?? ''); });
     await listen<any>('news', (e) => this.hear(e.payload));
     await listen<any>('goto', (e) => this.follow(e.payload));
     await listen<number>('closing', (e) => (this.closing = e.payload));
@@ -85,6 +98,9 @@ class App {
     if (b) {
       this.account = b.account;
       this.version = b.version;
+      this.fast = b.fast;
+      this.update = b.update;
+      if (b.guess) this.greet();
       this.repos = b.book.repos;
       this.works = b.works;
       this.drafts = b.drafts;
@@ -94,6 +110,8 @@ class App {
     this.booted = true;
     if (this.account.user && this.name) this.reload();
   }
+  /** The window opened with the account of the last time. Is it still the one? Without an answer nothing changes. */
+  private async greet() { const a = await invoke<Account>('account').catch(() => null); if (a && (a.user || !a.trouble || !a.git)) this.account = a; }
   take(s: Settings | undefined) {
     if (!s) return;
     this.settings = s;
@@ -144,16 +162,20 @@ class App {
     } else if (n.type === 'agent') this.step(n.event);
     else if (n.type === 'talk') { if (this.talk?.repo === n.talk.repo && this.talk?.number === n.talk.number) this.talk = n.talk; }
     else if (n.type === 'fetching') { if (n.how) this.fetching[n.repo] = n.how; else delete this.fetching[n.repo]; }
-    else if (n.type === 'update') this.update = { version: n.version, url: n.url };
+    else if (n.type === 'update') this.update = n.update;
+    else if (n.type === 'update_part') this.got = n.part;
     else if (n.type === 'looked') this.catchUp(n);
     if (n.type === 'work' || n.type === 'work_gone' || (n.type === 'review' && n.review.state !== 'running') || (n.type === 'agent' && ['ask', 'answered'].includes(n.event.kind))) this.sort();
   }
   private sorting: ReturnType<typeof setTimeout> | undefined;
   /** Asks for the inbox again, once for everything that happens at the same moment. */
   sort() { clearTimeout(this.sorting); this.sorting = setTimeout(async () => { this.inbox = await invoke<Need[]>('inbox').catch(() => this.inbox); }, 250); }
+  /** Looks at once. The answer comes as news, and without one the sign must not turn for ever. */
+  lookNow() { this.looking = true; setTimeout(() => (this.looking = false), 30000); this.do('look_now'); }
   /** GitHub was looked at. Lists change in place, and nothing is taken away from under somebody's hands. */
   private catchUp(n: { at: number; trouble: string; changed: string[] }) {
     this.looked = { at: n.at, trouble: n.trouble };
+    this.looking = false;
     this.sort();
     if (!n.changed.includes(this.name) || !this.pulls || !this.issues) return;
     for (const kind of ['pulls', 'issues'] as const) if (this.shown[kind] === 'open' && !this.loading[kind]) this.load(kind, false, true);
@@ -163,6 +185,7 @@ class App {
   }
   /** Goes to where a notification or a row of the inbox leads. */
   async follow(to: { repo?: string; number?: number; work?: string; session?: string; kind?: string }) {
+    if (!to.repo && !to.work && !to.session) { if (this.update) this.sheet = 'update'; return; }
     const w = this.works.find((w) => w.id === to.work || (to.session && w.session === to.session));
     if (w) { this.sel.agents = w.id; this.go('agents'); return; }
     if (!to.repo || !to.number) return;
@@ -267,6 +290,10 @@ class App {
     await this.use(r.name);
     return true;
   }
+  /** Asks GitHub now. Null means there is nothing newer, undefined that nobody answered. */
+  async checkUpdate() { const u = await this.do<Update | null>('update_check'); if (u !== undefined) this.update = u; return u; }
+  /** Back from one thing to the list it came from. */
+  leave() { if (this.view === 'inbox') this.need = null; else if (this.view === 'agents') this.sel.agents = ''; else this.sel[this.view] = 0; }
   go(view: View) { this.view = view; this.marked = []; this.found = null; }
   show(kind: 'pulls' | 'issues', state: string) { this.shown[kind] = state; this[kind] = null; this.marked = []; this.found = null; this.load(kind); }
   mark(n: number) { this.marked = this.marked.includes(n) ? this.marked.filter((x) => x !== n) : [...this.marked, n]; }

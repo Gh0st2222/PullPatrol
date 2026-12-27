@@ -19,7 +19,7 @@ export default async (t) => {
   t.check('an endless reader still hands in its report', !(await t.has('looked around')) && await t.has('It says too many hours'));
   await t.lost('lead!'); await t.key('r'); await t.sees('This review is only half finished', 60000); await t.shot('81-half');
   t.check('findings without a lead are shown as not checked', await t.has('Not checked') && await t.has('The hours are rounded up') && await t.has('AI: half finished'));
-  t.check('and nothing is ticked to go out', await (async () => { await t.key('x'); await t.until("document.querySelector('.sheet textarea')"); const n = await t.js("document.querySelectorAll('.sheet [role=checkbox][aria-checked=true], .sheet input:checked').length"); await t.shot('81-half-send'); await t.key('Escape'); return n === 0; })());
+  t.check('and all of them are ticked, and marked as not certain', await (async () => { await t.key('x'); await t.until("document.querySelector('.sheet textarea')"); const n = await t.js("[...document.querySelectorAll('.sheet .one')].filter((x) => !x.querySelector('input').checked || !x.innerText.includes('not certain')).length + (document.querySelector('.sheet .one') ? 0 : 99)"); await t.shot('81-half-send'); await t.key('Escape'); return n === 0; })());
   await t.lost(''); await t.key('r'); await t.sees('The AI would ask for changes', 30000);
 
   // Someone pushes while the window still shows the old version.

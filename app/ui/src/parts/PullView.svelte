@@ -4,6 +4,7 @@
   import { app } from '../lib/store.svelte';
   import type { Choice, DiffFile, Shot, Since } from '../lib/types';
   import { ago, look as see, many, sentName, grab } from '../lib/words';
+  import { brief, problems } from '../lib/problems';
   import Ask from './Ask.svelte';
   import Compose from './Compose.svelte';
   import Files from './Files.svelte';
@@ -57,12 +58,17 @@
 
   function jump(path: string, line: number) { tab = 'files'; onlyNew = false; app.goto = { path, line }; }
   function review() { if (p && look !== 'running') app.review([p.number], wish.trim()); asking = false; wish = ''; }
+  /** Nobody can ask themselves for changes on GitHub. The same text can go to any AI instead. */
+  const found = $derived(look === 'fresh' ? problems(r).length : 0);
+  const copyable = $derived(!!p?.mine && found + marks > 0);
+  function copy() { if (copyable) app.copy(brief(app.name, $state.snapshot(p!), look === 'fresh' ? $state.snapshot(r) : undefined, $state.snapshot(app.remarks(app.lines(p!.number)))), `Copied, with ${many(found + marks, 'problem')}. Paste it into any AI.`); }
   const act = (c: Choice | 'merge') => { if (p && open && !((c === 'approve' || c === 'request_changes') && p.mine)) sheet = c; };
   async function again() { const n = p!.number; if ((await app.do('reopen', { repo: app.name, number: n })) !== undefined) { app.say(`#${n} is open again.`); app.after('pulls', n); } }
   function key(e: KeyboardEvent) {
     if (!p || e.ctrlKey || e.altKey || e.metaKey || app.sheet || app.gallery || document.querySelector('[role=dialog]') || /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test((e.target as HTMLElement).tagName)) return;
     const c = ({ a: 'approve', x: 'request_changes', c: 'comment' } as const)[e.key];
     if (e.key === 'r' && open) review();
+    else if (c === 'request_changes' && p.mine) copy();
     else if (c) { e.preventDefault(); act(c); }
   }
 </script>
@@ -151,7 +157,8 @@
       <span class="grow brk"></span>
       {#if !asking}
         <button class="btn" class:main={advice === 'approve' && !p.mine} disabled={p.mine} title={p.mine ? "GitHub doesn't let you approve your own pull request" : 'Approve (A)'} onclick={() => act('approve')}>Approve</button>
-        <button class="btn" class:main={advice === 'request_changes' && !p.mine} disabled={p.mine} title={p.mine ? "GitHub doesn't let you ask yourself for changes" : 'Request changes (X)'} onclick={() => act('request_changes')}>Request changes</button>
+        {#if p.mine}<button class="btn" class:main={advice === 'request_changes'} disabled={!copyable} title={copyable ? 'Copy what the review found, for any other AI (X)' : look === 'fresh' ? 'The review found no problems' : look === 'old' ? 'The review is older than the newest commits' : 'There is nothing to copy before a review'} onclick={copy}>Copy the problems</button>
+        {:else}<button class="btn" class:main={advice === 'request_changes'} title="Request changes (X)" onclick={() => act('request_changes')}>Request changes</button>{/if}
         <button class="btn" class:main={advice === 'comment'} title="Comment (C)" onclick={() => act('comment')}>Comment</button>
         {#if sort || p.mine}<button class="btn" class:main={advice === 'decline'} title="Close it without merging" onclick={() => act('decline')}>{p.mine ? 'Close' : 'Decline'}</button>{/if}
         {#if push}<i class="bar"></i><button class="btn" disabled={p.draft || p.conflicts} title={p.draft ? 'It is still a draft' : p.conflicts ? 'It has conflicts' : 'Merge'} onclick={() => act('merge')}><Icon name="merge" size={14} />Merge</button>{/if}

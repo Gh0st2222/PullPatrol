@@ -232,8 +232,10 @@ pub struct Account {
 }
 
 pub async fn account() -> Account {
-    let mut a = Account { git: run("git", None, &["--version"], None, QUICK).await.is_ok_and(|r| r.ok), ..Default::default() };
-    match run(&gh_exe(), None, &["api", "user", "--jq", ".login"], None, QUICK).await {
+    let gh = gh_exe();
+    let (git, user) = tokio::join!(run("git", None, &["--version"], None, QUICK), run(&gh, None, &["api", "user", "--jq", ".login"], None, QUICK));
+    let mut a = Account { git: git.is_ok_and(|r| r.ok), ..Default::default() };
+    match user {
         Err(e) if e.to_string().contains("isn't installed") => {}
         Err(e) => (a.gh, a.trouble) = (true, Some(e.to_string())),
         Ok(r) if r.ok => (a.gh, a.user) = (true, Some(String::from_utf8_lossy(&r.out).trim().to_string())),

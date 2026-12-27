@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { app } from '../lib/store.svelte';
   import type { PullPage, Review, Settings } from '../lib/types';
+  import Sheet from './Sheet.svelte';
   let { page, r, danger, close }: { page: PullPage; r: Review | undefined; danger: number; close: () => void } = $props();
   const p = $derived(page.pull);
   const ways: Record<string, [string, string]> = { squash: ['As one commit', 'All commits become one. The history stays short.'], merge: ['With a merge commit', 'All commits stay as they are.'], rebase: ['One after the other', 'The commits are put on top of the branch.'] };
@@ -26,7 +27,7 @@
   }
 </script>
 
-<div class="back"><div class="sheet" role="dialog" aria-label="Merge" tabindex="-1" style="width: 500px" onkeydown={(e) => e.key === 'Escape' && close()}>
+<Sheet label="Merge" {close} width={500}>
   <h2>Merge into {p.base}</h2>
   <p class="soft" style="margin: 2px 0 12px">#{p.number} {p.title}, by {p.author}</p>
   {#if danger}<p class="bad">This change has {danger === 1 ? 'a danger sign' : `${danger} danger signs`}.</p>{/if}
@@ -36,7 +37,7 @@
   {#if mayDrop}<button class="check" role="switch" aria-checked={drop} onclick={() => (drop = !drop)}><i class="sw" class:on={drop}></i><span>Delete the branch <span class="mono">{p.branch}</span> afterwards</span></button>{/if}
   {#if error}<p class="bad select" role="alert">{error}</p>{/if}
   <div class="acts"><button class="btn main" disabled={busy || !can.length} onclick={go}>{busy ? 'Merging' : 'Merge'}</button><button class="btn" onclick={close}>Cancel</button><span class="faint grow">Merges exactly the commit you are looking at.</span></div>
-</div></div>
+</Sheet>
 
 <style>
   .ways { display: grid; gap: 7px; margin: 12px 0 9px; } .acts { margin-top: 12px; } .ways button { padding: 9px 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); } .ways button:hover { background: var(--hover); } .ways .on { border-color: var(--accent); background: var(--accent-wash); }

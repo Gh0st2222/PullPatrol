@@ -118,5 +118,5 @@
   .line { display: flex; gap: 11px; font-size: 0.92em; } .kind { font-weight: 600; }
   .gone { color: var(--faint); } .fold { display: flex; align-items: center; gap: 6px; color: var(--faint); padding: 6px 0; } .fold:hover { color: var(--text); }
   .note { margin-bottom: 10px; overflow-wrap: anywhere; } .foot { font-size: 0.93em; margin-bottom: 22px; }
-  @container detail (max-width: 620px) { .axes { grid-template-columns: 1fr; } .axis + .axis { border-left: 0; border-top: 1px solid var(--line); } }
+  @container detail (max-width: 44em) { .axes { grid-template-columns: 1fr; } .axis + .axis { border-left: 0; border-top: 1px solid var(--line); } }
 </style>

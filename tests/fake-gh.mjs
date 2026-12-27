@@ -15,12 +15,12 @@ const save = () => writeFileSync(`${home}/gh.json`, JSON.stringify(w));
 const input = args.includes('--input') ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
 if (w.offline && args[1] === 'graphql') no('error connecting to api.github.com');
 if (w.signedOut) no('To get started with GitHub CLI, please run:  gh auth login');
-if (args[1] === 'user') { say(args.includes('--jq') ? w.viewer + '\n' : { login: w.viewer }); process.exit(0); }
+if (args[1] === 'user') { nap(+(process.env.FAKE_GH_USER ?? 0)); say(args.includes('--jq') ? w.viewer + '\n' : { login: w.viewer }); process.exit(0); }
 const page = (items, v) => { const at = +(v.a ?? 0), size = w.size ?? 50; return { totalCount: items.length, pageInfo: { hasNextPage: at + size < items.length, endCursor: String(at + size) }, nodes: items.slice(at, at + size) }; };
 
 // What is pushed to a branch shows up in its pull request.
 const git = (...a) => execFileSync('git', ['-C', w.bare, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8 }).trim();
-for (const p of w.pulls.filter((p) => p.number >= 40 && p.state === 'OPEN')) try { const sha = git('rev-parse', `refs/heads/${p.headRefName}`); if (sha !== p.headRefOid) { git('update-ref', `refs/pull/${p.number}/head`, sha); p.headRefOid = sha; p.updatedAt = new Date().toISOString().replace(/\.\d+/, ''); save(); } } catch {}
+for (const p of w.pulls.filter((p) => p.number >= 40 && !p.still && p.state === 'OPEN')) try { const sha = git('rev-parse', `refs/heads/${p.headRefName}`); if (sha !== p.headRefOid) { git('update-ref', `refs/pull/${p.number}/head`, sha); p.headRefOid = sha; p.updatedAt = new Date().toISOString().replace(/\.\d+/, ''); save(); } } catch {}
 const issue = (i) => ({ ...i, newest: { nodes: i.thread.nodes.slice(-1) } });
 
 if (args[1] === 'graphql') {

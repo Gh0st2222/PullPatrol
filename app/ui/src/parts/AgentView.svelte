@@ -7,6 +7,7 @@
   import Files from './Files.svelte';
   import Icon from './Icon.svelte';
   import Opinion from './Opinion.svelte';
+  import Sheet from './Sheet.svelte';
   import Steps from './Steps.svelte';
 
   type Tab = 'result' | 'steps' | 'files' | 'review';
@@ -32,6 +33,7 @@
     conflicts = p.pull.conflicts;
   }
   async function start() {
+    if (sending || !(body.trim() || picks.length || (checks && failing.length) || conflicts)) return;
     sending = true; error = '';
     try {
       const { invoke } = await import('@tauri-apps/api/core');
@@ -41,6 +43,7 @@
     sending = false;
   }
   async function push() {
+    if (sending || (w!.head === w!.pushed && !body.trim())) return;
     sending = true; error = '';
     try {
       const { invoke } = await import('@tauri-apps/api/core');
@@ -82,6 +85,7 @@
   }
   function offer() { title = w!.pr_title; body = w!.pr_body; draft = false; error = ''; sheet = 'pull'; }
   async function open() {
+    if (sending || !title.trim()) return;
     sending = true;
     error = '';
     try {
@@ -155,15 +159,15 @@
   </footer>
 
   {#if sheet === 'pull'}
-    <div class="back"><div class="sheet" role="dialog" aria-label="Open pull request" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') sheet = null; if (e.key === 'Enter' && e.ctrlKey) open(); }}>
+    <Sheet label="Open pull request" close={() => (sheet = null)} send={open} away={false}>
       <h2>Open a pull request</h2><p class="soft" style="margin: 2px 0 13px">{w.repo}, from <span class="mono">{w.branch}</span> into <span class="mono">{w.base}</span></p>
       <input class="field" bind:value={title} aria-label="Title" /><textarea class="field" rows="12" bind:value={body} aria-label="Description" style="margin-top: 9px"></textarea>
       <button class="check" role="switch" aria-checked={draft} style="margin-top: 8px" onclick={() => (draft = !draft)}><i class="sw" class:on={draft}></i><span>As a draft</span></button>
       {#if error}<p class="bad select" role="alert">{error}</p>{/if}
       <div class="acts" style="margin-top: 13px"><button class="btn main" disabled={sending || !title.trim()} onclick={open}>{sending ? 'Pushing the branch' : 'Open pull request'}</button><button class="btn" onclick={() => (sheet = null)}>Cancel</button><span class="faint grow">This pushes the branch to GitHub as {app.account.user}.</span></div>
-    </div></div>
+    </Sheet>
   {:else if sheet === 'more'}
-    <div class="back"><div class="sheet" role="dialog" aria-label="Continue" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') sheet = null; if (e.key === 'Enter' && e.ctrlKey) start(); }}>
+    <Sheet label="Continue" close={() => (sheet = null)} send={start} away={false}>
       <h2>What should the agent do now?</h2><p class="soft" style="margin: 2px 0 13px">Pull request #{w.pr_number}, {w.pr_title}</p>
       <textarea class="field" rows="3" use:grab bind:value={body} placeholder="Tell it in your own words (optional)" aria-label="Note for the agent"></textarea>
       {#if !page}<p class="faint pulse" style="margin-top: 12px">Looking at the pull request</p>
@@ -175,20 +179,20 @@
       {/if}
       {#if error}<p class="bad select" role="alert">{error}</p>{/if}
       <div class="acts" style="margin-top: 15px"><button class="btn main" disabled={sending || !(body.trim() || picks.length || (checks && failing.length) || conflicts)} onclick={start}>Start</button><button class="btn" onclick={() => (sheet = null)}>Cancel</button><span class="faint grow">You see the result before anything is pushed.</span></div>
-    </div></div>
+    </Sheet>
   {:else if sheet === 'push'}
-    <div class="back"><div class="sheet" role="dialog" aria-label="Push" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') sheet = null; if (e.key === 'Enter' && e.ctrlKey) push(); }}>
+    <Sheet label="Push" close={() => (sheet = null)} send={push} away={false}>
       <h2>{w.head !== w.pushed ? 'Push the new commits' : 'Post the answer'}</h2><p class="soft" style="margin: 2px 0 13px">Pull request #{w.pr_number}, branch <span class="mono">{w.branch}</span></p>
       <textarea class="field" rows="9" bind:value={body} aria-label="Answer" placeholder="No comment, only the commits"></textarea>
       {#if error}<p class="bad select" role="alert">{error}</p>{/if}
       <div class="acts" style="margin-top: 13px"><button class="btn main" disabled={sending || (w.head === w.pushed && !body.trim())} onclick={push}>{sending ? 'Sending' : w.head !== w.pushed ? 'Push' : 'Post'}</button><button class="btn" onclick={() => (sheet = null)}>Cancel</button><span class="faint grow">{body.trim() ? `The text is posted as a comment by ${app.account.user}.` : 'Nothing is posted besides the commits.'}</span></div>
-    </div></div>
+    </Sheet>
   {:else if sheet === 'discard'}
-    <div class="back"><div class="sheet" role="dialog" aria-label="Throw away" tabindex="-1" style="width: 450px" onkeydown={(e) => e.key === 'Escape' && (sheet = null)}>
+    <Sheet label="Throw away" close={() => (sheet = null)} width={450}>
       <h2>{w.stage === 'opened' ? 'Clean up this agent?' : 'Throw this work away?'}</h2>
       <p class="soft" style="margin: 7px 0 17px">{w.stage === 'opened' ? 'Its copy of the repository and its steps are deleted here. The pull request on GitHub stays.' : `Its copy of the repository${w.files.length ? `, with changes in ${many(w.files.length, 'file')},` : ''} is deleted for good. ${w.stage !== 'queued' ? 'The issue on GitHub stays as it is.' : ''}`}</p>
       <div class="acts"><button class="btn danger" onclick={() => { app.do('discard', { id: w.id }); sheet = null; }}>{w.stage === 'opened' ? 'Clean up' : 'Throw away'}</button><button class="btn" use:grab onclick={() => (sheet = null)}>Keep it</button></div>
-    </div></div>
+    </Sheet>
   {/if}
 {/if}
 

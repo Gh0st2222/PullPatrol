@@ -5,12 +5,15 @@
   import { app } from './lib/store.svelte';
   import AgentView from './parts/AgentView.svelte';
   import Claim from './parts/Claim.svelte';
+  import Icon from './parts/Icon.svelte';
   import IssueView from './parts/IssueView.svelte';
   import List from './parts/List.svelte';
   import PullView from './parts/PullView.svelte';
   import Rail from './parts/Rail.svelte';
   import Repos from './parts/Repos.svelte';
   import Settings from './parts/Settings.svelte';
+  import Sheet from './parts/Sheet.svelte';
+  import Update from './parts/Update.svelte';
   import Titlebar from './parts/Titlebar.svelte';
   import Viewer from './parts/Viewer.svelte';
   import Welcome from './parts/Welcome.svelte';
@@ -19,6 +22,9 @@
 
   /** The inbox shows what was chosen there with the same views. */
   const shows = $derived(app.view !== 'inbox' ? app.view : !app.need ? '' : app.need.kind === 'work' ? 'agents' : app.need.kind === 'issue' ? 'issues' : 'pulls');
+
+  /** Where there is no room for both, the list makes way for what was chosen from it. */
+  const chosen = $derived(app.view === 'inbox' ? !!app.need : !!app.sel[app.view]);
 
   /** Links lead to the browser, pictures into the viewer. */
   function click(e: MouseEvent) {
@@ -37,8 +43,6 @@
   }
   function key(e: KeyboardEvent) {
     const at = e.target as HTMLElement;
-    // A button that was switched off loses the focus. The dialog around it still has to hear Escape.
-    if (e.key === 'Escape' && at === document.body) return void [...document.querySelectorAll('[role=dialog]')].at(-1)?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     if (e.ctrlKey && e.key === ',') return void (app.sheet = 'settings');
     if (e.ctrlKey && e.key.toLowerCase() === 'r' || e.key === 'F5') { e.preventDefault(); return void (app.name && app.reload()); }
     if (e.ctrlKey || e.altKey || e.metaKey || app.sheet || app.gallery || document.querySelector('[role=dialog]') || /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(at.tagName)) return;
@@ -56,10 +60,11 @@
     {#if !app.ready && app.sheet !== 'settings'}
       <Welcome />
     {:else}
-      <main>
+      <main class:chosen>
         <Rail />
         <List />
         <section class="detail" aria-label="Details">
+          <button class="to-list" onclick={() => app.leave()}><Icon name="left" size={14} />Back to the list</button>
           {#if shows === 'pulls'}<PullView />{:else if shows === 'issues'}<IssueView />{:else if shows === 'agents'}<AgentView />{:else}<div class="empty" style="margin: auto; max-width: 420px"><img src={logo} width="170" height="120" alt="" style="margin-bottom: 18px" /><b>Choose something</b>The inbox collects what waits for you in all your repositories. The check mark puts something aside until it changes.</div>{/if}
         </section>
       </main>
@@ -67,22 +72,24 @@
   {/if}
 </div>
 
-{#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{/if}
+{#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{:else if app.sheet === 'update'}<Update />{/if}
 {#if app.gallery}<Viewer />{/if}
 {#if app.closing}
-  <div class="back"><div class="sheet" role="dialog" aria-label="Close PullPatrol" style="width: 440px">
+  <Sheet label="Close PullPatrol" close={() => (app.closing = 0)} width={440}>
     <h2>Work is still going on</h2>
     <p class="soft" style="margin: 8px 0 18px">{app.closing === 1 ? 'A review or an agent is' : `${app.closing} reviews and agents are`} still running. If you close now, they stop. An agent's files stay, and you can let it go on later.</p>
     <div class="acts"><button class="btn main" onclick={() => (app.closing = 0)}>Keep going</button><button class="btn" onclick={() => app.do('quit')}>Stop and close</button></div>
-  </div></div>
+  </Sheet>
 {/if}
 {#if app.toast}<div class="toast" class:bad={app.toast.bad} role="status"><span class="select">{app.toast.text}</span><button class="icon" aria-label="Dismiss" onclick={() => (app.toast = null)}>×</button></div>{/if}
 
 <style>
-  .shell { height: 100%; display: flex; flex-direction: column; background: var(--side); }
-  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 204px minmax(300px, 384px) minmax(0, 1fr); }
+  .shell { height: 100%; display: flex; flex-direction: column; background: var(--side); container: shell / inline-size; }
+  main { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / 14.6em minmax(21em, 27.4em) minmax(0, 1fr); }
+  .to-list { display: none; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 14px; color: var(--soft); font-weight: 550; } .to-list:hover { color: var(--text); }
   .detail { min-width: 0; min-height: 0; background: var(--bg); border-left: 1px solid var(--line); border-top: 1px solid var(--line); display: flex; flex-direction: column; }
-  .toast { position: fixed; z-index: 80; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(640px, 90vw); display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+  .toast { position: fixed; z-index: 80; left: 50%; top: calc(var(--bar) + 10px); transform: translateX(-50%); max-width: min(640px, 90vw); display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
   .toast.bad { border-color: var(--bad); color: var(--text); }
-  @media (max-width: 1080px) { main { grid-template-columns: 56px minmax(260px, 320px) minmax(0, 1fr); } }
+  @container shell (max-width: 77em) { main { grid-template-columns: 56px minmax(18.5em, 23em) minmax(0, 1fr); } }
+  @container shell (max-width: 57em) { main { grid-template-columns: 56px minmax(0, 1fr); } main.chosen > :global(.list), main:not(.chosen) > .detail { display: none; } .to-list { display: flex; } }
 </style>

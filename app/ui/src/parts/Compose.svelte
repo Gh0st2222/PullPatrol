@@ -5,6 +5,7 @@
   import { inline } from '../lib/md';
   import { axisName, many } from '../lib/words';
   import Icon from './Icon.svelte';
+  import Sheet from './Sheet.svelte';
   /** The last look before something is posted on GitHub. */
   let { page, choice, r, danger, close }: { page: PullPage; choice: Choice; r: Review | undefined; danger: number; close: () => void } = $props();
   const p = $derived(page.pull);
@@ -23,11 +24,10 @@
   onMount(() => {
     const key = `${choice}:${app.name}#${p.number}`, d = app.drafts[key];
     const said = (f: Finding) => `**${f.title.replace(/\.$/, '')}**\n\n${f.explain}${f.fix ? `\n\n${f.fix}` : ''}`;
-    const start = (f: Finding) => f.status === 'confirmed' && (choice !== 'approve' || f.weight === 'note') && f.weight !== (choice === 'approve' ? 'blocker' : 'note');
     // What was changed here before counts, as long as it is about the same review.
     const same = d?.review === (usable?.id ?? '') ? d : null;
     body = d?.body ?? (usable && fits ? usable.draft : '');
-    rows = offered.map((f) => ({ id: f.id, title: f.title, place: f.path ? `${f.path}${f.line ? `:${f.line}` : ''}` : axisName[f.axis], unsure: f.status === 'unsure', on: same?.on?.includes(f.id) ?? start(f), text: same?.texts?.[f.id]?.text ?? said(f), replace: same?.texts?.[f.id] ? same.texts[f.id].replace : (f.replace ?? null), from: f }));
+    rows = offered.map((f) => ({ id: f.id, title: f.title, place: f.path ? `${f.path}${f.line ? `:${f.line}` : ''}` : axisName[f.axis], unsure: f.status === 'unsure', on: same?.on?.includes(f.id) ?? true, text: same?.texts?.[f.id]?.text ?? said(f), replace: same?.texts?.[f.id] ? same.texts[f.id].replace : (f.replace ?? null), from: f }));
     own = choice === 'decline' ? [] : app.remarks(app.lines(p.number)).map((x) => ({ ...$state.snapshot(x), on: true }));
     kept = !!d;
     // The text has to be in the field before the cursor can stand in front of it.
@@ -60,7 +60,7 @@
   }
 </script>
 
-<div class="back"><div class="sheet" role="dialog" aria-label={words[choice][0]} tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && e.ctrlKey) send(); }}>
+<Sheet label={words[choice][0]} {close} {send}>
   <h2>{words[choice][0]}</h2>
   <p class="soft top">#{p.number} {p.title}, by {p.author}</p>
   {#if choice === 'approve'}
@@ -91,7 +91,7 @@
     <button class="btn main" disabled={busy || !need} onclick={send}>{busy ? 'Sending' : words[choice][1]}</button><button class="btn" onclick={close}>{kept ? 'Later' : 'Cancel'}</button>
     <span class="faint grow">Posted to GitHub as {app.account.user}{count ? `, with ${many(count, 'remark')}` : ''}{body.trim() && app.settings?.choices.signature ? `${count ? ' and' : ', with'} a line that says AI helped` : ''}.{kept ? ' Your text is kept until you send it.' : ''}</span>
   </div>
-</div></div>
+</Sheet>
 
 <style>
   .top { margin: 2px 0 13px; } h3 { font-size: 1em; margin: 15px 0 5px; } textarea { min-height: 120px; }

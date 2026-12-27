@@ -6,11 +6,32 @@ mod frame;
 mod notice;
 
 use patrol_core::{News, Patrol};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, WindowEvent};
 
 pub struct App {
     pub patrol: Arc<Patrol>,
+    /// The installer of a newer version, downloaded and checked.
+    pub installer: Mutex<Option<PathBuf>>,
+}
+
+/// Asks Windows. The usual check in Rust is always true in a program that was built for AVX2.
+fn has_avx2() -> bool {
+    #[cfg(windows)]
+    return unsafe { windows::Win32::System::Threading::IsProcessorFeaturePresent(windows::Win32::System::Threading::PROCESSOR_FEATURE_ID(40)).as_bool() };
+    #[cfg(not(windows))]
+    true
+}
+
+/// Somebody has moved the program to another computer. The installer brings the right version.
+fn wrong_processor() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
+        MessageBoxW(None, w!("This version of PullPatrol is for processors with AVX2, and this computer has none. Please run the PullPatrol installer here. It picks the version that fits."), w!("PullPatrol"), MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 fn main() {
@@ -18,6 +39,15 @@ fn main() {
     if std::env::args().any(|a| a == "--forget") {
         return patrol_core::forget();
     }
+    if cfg!(target_feature = "avx2") && !has_avx2() {
+        return wrong_processor();
+    }
+    run();
+}
+
+/// On its own, so that nothing made for AVX2 runs before the check.
+#[inline(never)]
+fn run() {
     let mut builder = tauri::Builder::default();
     let mut context = tauri::generate_context!();
     let quiet = std::env::var("PULLPATROL_QUIET").is_ok();
@@ -55,7 +85,7 @@ fn main() {
                     }
                 }))
             });
-            app.manage(App { patrol: patrol.clone() });
+            app.manage(App { patrol: patrol.clone(), installer: Default::default() });
             tauri::async_runtime::spawn(patrol.keep_watch());
             if let Some(w) = app.get_webview_window("main") {
                 frame::restore(&w, quiet);
@@ -64,7 +94,9 @@ fn main() {
         })
         .on_window_event(|w, e| {
             if let WindowEvent::CloseRequested { api, .. } = e {
-                frame::keep(w);
+                if let Some(w) = w.get_webview_window(w.label()) {
+                    frame::keep(&w);
+                }
                 let n = w.state::<App>().patrol.running();
                 if n > 0 {
                     api.prevent_close();

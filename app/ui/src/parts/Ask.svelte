@@ -37,7 +37,7 @@
 </div>
 
 <style>
-  .talk { max-width: 82ch; } .ideas { display: flex; flex-wrap: wrap; gap: 7px; margin: 11px 0 18px; }
+  .talk { max-width: 82ch; } .ideas { display: flex; flex-wrap: wrap; gap: 7px; margin: 11px 0 18px; } .ideas .btn { max-width: 100%; height: auto; min-height: 27px; padding: 3px 9px; white-space: normal; text-align: left; }
   article { padding: 0 0 18px; } .q { font-weight: 600; font-size: 1.06em; margin-bottom: 5px; white-space: pre-wrap; overflow-wrap: anywhere; } small { display: block; margin-top: 5px; }
   form { display: grid; gap: 8px; }
 </style>

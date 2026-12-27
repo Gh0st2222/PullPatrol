@@ -28,7 +28,7 @@ export default async (t) => {
   t.check('nothing was posted', t.posted().length === 0);
 
   // Language, costs, theme.
-  await t.click('Settings', 'nav .item'); await t.sees('Settings'); await t.click('Reviews and agents', '.set nav button'); await t.js("(() => { const s = document.querySelector('.set select[aria-label=Language]'); s.value = 'Deutsch'; s.dispatchEvent(new Event('change', { bubbles: true })); })()"); await t.shot('74-work');
+  await t.click('Settings', 'nav .item'); await t.sees('Settings'); await t.click('Reviews and agents', '.set nav button'); await t.click('Language:', '.set .pick'); await t.click('Deutsch', '.menu:popover-open button'); await t.shot('74-work');
   await t.click('Costs', '.set nav button'); await t.sees('This month'); await t.until("document.querySelector('.sums b')"); await t.shot('75-costs'); t.check('costs are counted', (await t.js("document.querySelector('.sums b').innerText")) !== '$0');
   await t.js("(() => { const s = document.querySelector('.set input[type=number]'); s.value = '0.001'; s.dispatchEvent(new Event('change', { bubbles: true })); })()"); await t.sleep(300);
   await t.click('Notifications', '.set nav button'); await t.shot('76-news'); await t.click('Look and keys', '.set nav button'); await t.click('Like Windows'); await t.shot('77-look');
@@ -36,7 +36,7 @@ export default async (t) => {
   await t.key('Escape'); await t.click('Draw the dial', '.item .open'); await t.sees('wants to change'); await t.key('r'); await t.sees('for this month is reached'); await t.shot('78-limit'); t.check('nothing starts above the limit', !(await t.has('Three reviewers are reading')));
 
   // The window comes back as it was.
-  await t.restart(); await t.sees('Version 9.1.0 is out'); t.check('says that there is a newer version', true);
+  await t.restart(); await t.sees('Show the time until');
   await t.real(); await t.click('Close', '.ctl button').catch(() => {}); await t.sleep(1200); t.check('notes its place when it closes', existsSync(`${t.home}/window.json`)); t.errors.length = 0;
   if (!existsSync(`${t.home}/window.json`)) return;
   const f = JSON.parse(readFileSync(`${t.home}/window.json`, 'utf8')); writeFileSync(`${t.home}/window.json`, JSON.stringify({ ...f, width: 1000, height: 700, full: false }));

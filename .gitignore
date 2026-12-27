@@ -2,5 +2,6 @@
 node_modules
 /app/ui/dist
 /app/src-tauri/gen
+/app/src-tauri/avx2
 *.log
 __pycache__/

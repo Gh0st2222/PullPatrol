@@ -94,7 +94,7 @@ Left out of the first version, so that nothing is half done: other platforms tha
 
 ## Distribution
 
-One installer for Windows, for the current user only, from the GitHub releases of the repository. It needs `git` and `gh`, and the first screen helps with both.
+One installer for Windows, for the current user only, from the GitHub releases of the repository. It needs `git` and `gh`, and the first screen helps with both. The app looks for a newer release, and downloads, checks and starts its installer after a click.
 
 ## Order of work
 

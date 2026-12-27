@@ -97,7 +97,7 @@
 <section class="list" aria-label="List">
   <header>
     {#if app.view === 'agents'}<h2 class="grow">Agents</h2>
-    {:else if app.view === 'inbox'}<h2 class="grow">Needs you</h2><button class="icon" aria-label="Look again" title={app.looked.at ? `Looked ${ago(app.looked.at)}` : 'Look again'} onclick={() => app.do('look_now')}><Icon name="reload" size={15} /></button>
+    {:else if app.view === 'inbox'}<h2 class="grow">Needs you</h2><button class="icon" aria-label="Look again" title={app.looked.at ? `Looked ${ago(app.looked.at)}` : 'Look again'} onclick={() => app.lookNow()}><span class:spin={app.looking}><Icon name="reload" size={15} /></span></button>
     {:else if hits}<h2 class="grow cut">“{hits.text}” on GitHub</h2><button class="btn small" onclick={shut}>Back to the list</button>
     {:else}
       <div class="states" role="group" aria-label="State">{#each states as [id, name]}<button class:on={app.shown[kind] === id} aria-pressed={app.shown[kind] === id} onclick={() => app.show(kind, id)}>{name}</button>{/each}</div>
@@ -184,7 +184,7 @@
   .title { font-weight: 550; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .sub { display: flex; flex-wrap: wrap; gap: 0 11px; margin: 2px 0 0 55px; font-size: 0.9em; color: var(--faint); } .strong { color: var(--text); }
   .with { display: inline-flex; align-items: center; gap: 4px; } .hue { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--line-strong); }
-  .more { margin: 10px auto; display: flex; }
+  .more { margin: 10px auto; display: flex; max-width: 100%; height: auto; min-height: 27px; padding: 3px 9px; white-space: normal; }
   .group { display: flex; align-items: center; justify-content: space-between; padding: 13px 9px 5px; } .group h3 { font-size: 0.93em; color: var(--soft); } .group:first-child { padding-top: 3px; } .late { padding: 4px 9px 8px; color: var(--mid); font-size: 0.93em; overflow-wrap: anywhere; }
   .what { color: var(--faint); margin-top: 1px; flex: none; } .sub.near { margin-left: 26px; } .off { position: absolute; right: 5px; top: 5px; opacity: 0; background: var(--press); } .need:hover .off, .off:focus-visible { opacity: 1; }
   .ghost { padding: 13px 14px; } .ghost i { display: block; height: 11px; border-radius: 4px; background: var(--hover); } .ghost i + i { width: 45%; margin-top: 8px; }

@@ -1,4 +1,5 @@
 // The whole way of a maintainer: look through pull requests, have them reviewed, decide, and give an issue to an agent.
+export const options = { choices: { signature: true } };
 export default async (t) => {
   await t.sees('Show the time until high water');
   t.check('all rows are dark at first', await t.js("document.querySelectorAll('.rows .lamps svg.dark.none').length") === 12);
@@ -27,6 +28,10 @@ export default async (t) => {
   t.check('the viewer closes', !(await t.js("!!document.querySelector('.viewer')")));
   await t.click('Conversation'); await t.sees('Nice, I wanted this'); await t.click('Overview');
   await t.key('x'); await t.until("document.querySelector('.sheet textarea')?.value.includes('lovely addition')"); await t.shot('10-compose');
+  const ticks = () => t.js("[...document.querySelectorAll('.sheet .one input')].map((x) => x.checked)"), first = await ticks();
+  t.check('every remark is ticked at first, the uncertain ones too', first.length > 1 && first.every(Boolean) && await t.js("document.querySelector('.sheet .picks').innerText.includes('not certain')"), String(first));
+  await t.js("document.querySelector('.sheet .one:last-child input').click()"); await t.key('Escape'); await t.key('x'); await t.until("document.querySelector('.sheet .one')"); const again = await ticks();
+  t.check('and one that was taken out stays out', !again.at(-1) && again.slice(0, -1).every(Boolean), String(again)); await t.js("document.querySelector('.sheet .one:last-child input').click()");
   await t.click('Ask for changes', '.sheet .btn'); await t.sees('Your request is on GitHub');
   const r = t.posted()[0];
   t.check('sends the review for the seen commit', r.path.endsWith('pulls/12/reviews') && r.input.event === 'REQUEST_CHANGES' && r.input.commit_id === t.world.heads[12], JSON.stringify(r));

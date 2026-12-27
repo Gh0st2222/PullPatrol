@@ -29,7 +29,8 @@ export default async (t) => {
   t.check('the conflict is solved with a merge', g('rev-list', '--parents', '-1', branch).split(' ').length === 3 && /Runs on Node 24[\s\S]*midnight|midnight[\s\S]*Runs on Node 24/.test(g('show', `${branch}:CHANGELOG.md`)) && !/<<<|>>>/.test(g('show', `${branch}:CHANGELOG.md`)), g('show', `${branch}:CHANGELOG.md`));
   t.edit((w) => { w.pulls.find((p) => p.number === 40).mergeable = 'MERGEABLE'; });
 
-  // What an agent may always do can be seen and taken back.
+  // What an agent may always do can be seen and taken back. The dialog stays until GitHub has answered everything.
+  await t.until("!document.querySelector('.sheet')");
   await t.click('Settings', 'nav .item'); await t.sees('AI services'); await t.click('tide-clock', '.set nav button'); await t.sees('npm run build'); await t.shot('88-rights'); await t.click('Ask again'); await t.sees('None yet'); t.check('a right can be taken back', true);
   await t.click('Space', '.set nav button'); await t.sees('Copies of repositories'); await t.shot('89-space'); await t.click('Clean now'); await t.until("/free again|nothing to clean/.test(document.querySelector('.clean').innerText)"); t.check('cleaning keeps the open work', copies() === 1); await t.key('Escape');
 

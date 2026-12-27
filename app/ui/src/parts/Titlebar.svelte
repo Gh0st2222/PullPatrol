@@ -18,7 +18,7 @@
   <img src={badge} width="34" height="34" alt="" data-tauri-drag-region /><Name size="1.55em" />
   <div class="grow" data-tauri-drag-region></div>
   {#each Object.entries(app.fetching).slice(0, 1) as [repo, how]}<span class="soft get cut" role="status" data-tauri-drag-region>Getting {repo.split('/')[1]}: {how}</span>{/each}
-  {#if app.update}<button class="btn small new" title="Opens the download page" onclick={() => app.link(app.update!.url)}>Version {app.update.version} is out</button>{/if}
+  {#if app.update}<button class="btn main small new" title="See what is new, and install it" onclick={() => (app.sheet = 'update')}>Update to {app.update.version}</button>{/if}
   {#if app.account.user}<span class="faint who" data-tauri-drag-region>{app.account.user}</span>{/if}
   <div class="ctl">
     <button aria-label="Minimize" onclick={() => w.minimize()}><Icon name="min" /></button>
@@ -28,7 +28,7 @@
 </header>
 
 <style>
-  header { display: flex; align-items: center; gap: 11px; height: 52px; padding-left: 13px; flex: none; }
+  header { display: flex; align-items: center; gap: 11px; height: var(--bar); padding-left: 13px; flex: none; }
   /* A ring as in the brand guide, so that the dark badge stands out on a dark bar. */
   img { border-radius: 50%; box-shadow: 0 0 0 1.5px var(--line-strong); flex: none; }
   .get { margin-right: 8px; font-variant-numeric: tabular-nums; min-width: 0; } .new { margin-right: 8px; } .who { margin-right: 8px; }

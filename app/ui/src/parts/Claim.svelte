@@ -3,12 +3,14 @@
   import { app } from '../lib/store.svelte';
   import type { Work } from '../lib/types';
   import { many, model, grab } from '../lib/words';
+  import Sheet from './Sheet.svelte';
   const c = untrack(() => app.settings!.choices);
   let assign = $state(c.assign), tell = $state(c.tell_issue), mode = $state('auto'), note = $state(''), busy = $state(false), error = $state('');
   const items = $derived(app.claims.map((n) => app.issues?.items.find((i) => i.number === n) ?? (app.issue?.issue.number === n ? app.issue.issue : { number: n, title: '' })));
   const fork = $derived(!['ADMIN', 'MAINTAIN', 'WRITE'].includes(app.repo?.permission ?? ''));
   const close = () => (app.sheet = null);
   async function go() {
+    if (busy) return;
     busy = true;
     error = '';
     try {
@@ -22,7 +24,7 @@
   }
 </script>
 
-<div class="back"><div class="sheet" role="dialog" aria-label="Give to an agent" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && e.ctrlKey) go(); }}>
+<Sheet label="Give to an agent" {close} send={go} away={!note.trim()}>
   <h2>{items.length === 1 ? 'Give this issue to an agent' : `Give ${items.length} issues to agents`}</h2>
   <ul>{#each items as i}<li><span class="faint">#{i.number}</span> {i.title}</li>{/each}</ul>
   <p class="soft">{items.length === 1 ? 'The agent works' : `Each agent works on one issue, ${app.settings!.choices.agents} at a time,`} in a fresh copy of the repository. It shows the problem with a test, fixes it, and runs the project's checks. {app.settings!.choices.self_review ? 'Then the three reviewers look at the result.' : ''} You decide whether it becomes a pull request.</p>
@@ -38,7 +40,7 @@
   <p class="faint foot">The agent runs code from this repository on your computer, with your rights. {fork ? "You can't push here, so a pull request would come from your own fork." : ''} It uses {model(app.settings!.choices.work_model || app.settings!.model)}.</p>
   {#if error}<p class="bad select" role="alert">{error}</p>{/if}
   <div class="acts"><button class="btn main" disabled={busy} onclick={go}>{busy ? 'Starting' : items.length === 1 ? 'Start' : `Start ${many(items.length, 'agent')}`}</button><button class="btn" onclick={close}>Cancel</button></div>
-</div></div>
+</Sheet>
 
 <style>
   ul { list-style: none; margin: 7px 0 12px; padding: 0; max-height: 150px; overflow: auto; } li { padding: 2px 0; } textarea { margin-top: 13px; } h3 { font-size: 1em; margin: 15px 0 3px; } .check { width: 100%; }

@@ -12,7 +12,7 @@
   --sans: 'Hanken Grotesk Variable', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   --head: 'Outfit Variable', var(--sans);
   --mono: 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, monospace;
-  --fs: 14px; --radius: 8px;
+  --fs: 14px; --radius: 8px; --bar: 52px;
   color-scheme: dark;
 }
 [data-theme='day'] {
@@ -28,9 +28,10 @@
 }
 /* Signs such as != stay what they are: in a review every character counts. Each 'font' would switch that back on. */
 * { box-sizing: border-box; font-variant-ligatures: no-contextual !important; }
-html, body, #app { height: 100%; margin: 0; }
+/* `clip` and not `hidden`: nothing may scroll the window itself, or its title bar would be gone. */
+html, body, #app { height: 100%; margin: 0; overflow: clip; }
 html { background: var(--bg); }
-body { font: 400 var(--fs) / 1.55 var(--sans); color: var(--text); overflow: hidden; -webkit-font-smoothing: antialiased; user-select: none; }
+body { font: 400 var(--fs) / 1.55 var(--sans); color: var(--text); -webkit-font-smoothing: antialiased; user-select: none; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: default; text-align: inherit; }
 button:disabled { opacity: 0.45; }
@@ -107,16 +108,20 @@ kbd { font: 400 0.8em var(--mono); color: var(--faint); border: 1px solid var(--
 
 h1, h2, h3 { margin: 0; font-family: var(--head); font-weight: 600; letter-spacing: -0.004em; line-height: 1.3; }
 p { margin: 0; }
-.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--line-strong); color: var(--soft); font-size: 0.86em; white-space: nowrap; }
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--line-strong); color: var(--soft); font-size: 0.86em; white-space: nowrap; max-width: 100%; } button.tag { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 18px; }
 .ok { color: var(--ok); } .mid { color: var(--mid); } .bad { color: var(--bad); } .faint { color: var(--faint); } .soft { color: var(--soft); }
 .link { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; } .link:hover { text-decoration-color: currentColor; }
 .path { font: 0.87em var(--mono); color: var(--soft); text-align: left; overflow-wrap: anywhere; } button.path:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.tabs { display: flex; gap: 2px; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.tabs { display: flex; gap: 2px; white-space: nowrap; border-bottom: 1px solid var(--line); overflow: auto hidden; scrollbar-width: none; } .tabs button { flex: none; }
 .tabs button { position: relative; padding: 7px 11px 9px; color: var(--soft); font-weight: 550; } .tabs button:hover { color: var(--text); }
-.tabs button.on { color: var(--text); } .tabs button.on::after { content: ''; position: absolute; left: 11px; right: 11px; bottom: -1px; height: 2px; background: var(--accent); }
+.tabs button.on { color: var(--text); } .tabs button.on::after { content: ''; position: absolute; left: 11px; right: 11px; bottom: 0; height: 2px; background: var(--accent); }
 .tabs small { font-size: 0.9em; color: var(--faint); margin-left: 4px; font-variant-numeric: tabular-nums; }
-.back { position: fixed; inset: 0; z-index: 40; background: var(--shade); display: grid; place-items: center; padding: 28px; }
-.sheet { width: min(680px, 100%); max-height: 100%; overflow: auto; background: var(--float); border: 1px solid var(--line-strong); border-radius: 13px; box-shadow: var(--shadow); padding: 20px 22px; }
+.cover { position: fixed; inset: var(--bar) 0 0; z-index: 40; background: var(--shade); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 20px 24px 32px; container: cover / inline-size; }
+.cover.menu { place-items: start; padding: 56px 9px 20px; }
+.sheet { max-width: 100%; max-height: 100%; overflow: auto; background: var(--float); border: 1px solid var(--line-strong); border-radius: 13px; box-shadow: var(--shadow); padding: 20px 22px; }
+.sheet.plain { padding: 0; height: 680px; overflow: hidden; }
+/* What a dialog is for stays in view, also when the rest has to be scrolled. */
+.sheet > .acts:last-child { position: sticky; bottom: -20px; z-index: 2; margin-bottom: -20px; padding: 13px 0 18px; background: var(--float); }
 .sheet h2 { font-size: 1.24em; } .acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .check { display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; } .check .sw { margin-top: 1px; } .check small { display: block; color: var(--faint); }
 .empty { padding: 48px 24px; text-align: center; color: var(--faint); } .empty b { display: block; color: var(--text); font-weight: 600; margin-bottom: 4px; }
@@ -141,8 +146,10 @@ p { margin: 0; }
 .detail > header .by { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 5px 0 9px; color: var(--soft); } .by b { font-weight: 600; color: var(--text); } .by img { width: 19px; height: 19px; border-radius: 50%; margin-right: 8px; vertical-align: -4px; } .by .n { font: 0.88em var(--mono); }
 .detail > .body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 26px 34px; }
 .detail > footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 26px; border-top: 1px solid var(--line); background: var(--bg); } .detail > footer .bar { width: 1px; height: 22px; background: var(--line-strong); margin: 0 3px; }
-.detail > header .tabs { padding: 0; margin: 0; } .detail > header .tabs button:first-child { margin-left: -11px; }
-@container detail (max-width: 730px) { .detail > footer { gap: 6px; } .detail > footer .btn { padding: 0 9px; } }
-@container detail (max-width: 620px) { .detail > header { padding: 14px 16px 0; } .detail > .body { --pad: 16px; padding: 16px 16px 28px; } .detail > footer { padding: 9px 12px; gap: 6px; } .detail > footer .btn { padding: 0 9px; } .detail > footer .brk { flex: 1 0 100%; } .detail > footer .brk ~ .bar { display: none; } .detail > header .tabs button { padding: 7px 8px 9px; } .detail > header .tabs button.on::after { left: 8px; right: 8px; } .detail > header .tabs button:first-child { margin-left: -8px; } }
-@container detail (max-width: 440px) { .detail > header .tabs small { display: none; } .detail > header .tabs button { padding: 7px 5px 9px; } .detail > header .tabs button:first-child { margin-left: -5px; } .detail > header .tabs button.on::after { left: 5px; right: 5px; } .detail > footer .btn :is(svg) { display: none; } .detail > footer .pair svg { display: block; } .detail > footer .btn { padding: 0 7px; } }
+.detail > header .tabs { padding: 0; margin: 0 0 0 -11px; }
+@container detail (max-width: 52em) { .detail > footer { gap: 6px; } .detail > footer .btn { padding: 0 9px; } }
+@container detail (max-width: 44em) { .detail > header { padding: 14px 16px 0; } .detail > .body { --pad: 16px; padding: 16px 16px 28px; } .detail > footer { padding: 9px 12px; gap: 6px; } .detail > footer .btn { padding: 0 9px; } .detail > footer .brk { flex: 1 0 100%; } .detail > footer .brk ~ .bar { display: none; } .detail > header .tabs button { padding: 7px 8px 9px; } .detail > header .tabs button.on::after { left: 8px; right: 8px; } .detail > header .tabs { margin-left: -8px; } }
+@container detail (max-width: 31em) { .detail > header .tabs small { display: none; } .detail > header .tabs button { padding: 7px 5px 9px; } .detail > header .tabs { margin-left: -5px; } .detail > header .tabs button.on::after { left: 5px; right: 5px; } .detail > footer .btn :is(svg) { display: none; } .detail > footer .pair svg { display: block; } .detail > footer .btn { padding: 0 7px; } }
 code { font: 0.9em var(--mono); }
+/* A low window: the head takes less, so that there is something left to read. */
+@media (max-height: 640px) { .detail > header { padding-top: 10px !important; } .detail > header h1 { font-size: 1.2em; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .detail > header .by { max-height: 4.6em; overflow: hidden auto; margin: 3px 0 5px; } }

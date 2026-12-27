@@ -4,6 +4,7 @@
   import { app } from '../lib/store.svelte';
   import type { Repo } from '../lib/types';
   import Icon from './Icon.svelte';
+  import Sheet from './Sheet.svelte';
   let { inline = false }: { inline?: boolean } = $props();
   let find = $state(''), mine = $state<{ name: string; about: string | null; private: boolean; pulls: number; issues: number }[] | null>(null), busy = $state('');
   onMount(async () => { mine = (await app.do<any[]>('my_repos')) ?? []; });
@@ -39,11 +40,10 @@
 
 {#if inline}{@render body()}
 {:else}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="back" onclick={(e) => e.target === e.currentTarget && (app.sheet = null)}><div class="sheet" role="dialog" aria-label="Repositories" tabindex="-1" style="width: 600px" onkeydown={(e) => e.key === 'Escape' && (app.sheet = null)}><h2 style="margin-bottom: 12px">Repositories</h2>{@render body()}</div></div>
+  <Sheet label="Repositories" close={() => (app.sheet = null)} width={560} menu><h2 style="margin-bottom: 12px">Repositories</h2>{@render body()}</Sheet>
 {/if}
 
 <style>
-  .leave { display: flex; align-items: center; gap: 8px; padding: 6px 9px 11px; } .leave span { flex: 1; } .leave .btn { flex: none; }
+  .leave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 9px 11px; } .leave span { flex: 1 1 240px; } .leave .btn { flex: none; }
   .all { max-height: min(420px, 55vh); overflow: auto; margin-top: 8px; } .line { display: flex; align-items: center; gap: 3px; } .line .row { flex: 1; min-width: 0; } b { font-weight: 550; } small { color: var(--faint); } h3 { font-size: 0.95em; color: var(--soft); margin: 13px 9px 4px; }
 </style>

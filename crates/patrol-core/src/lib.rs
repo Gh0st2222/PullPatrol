@@ -16,6 +16,7 @@ pub mod storage;
 pub mod talk;
 pub mod triage;
 pub mod tripwire;
+pub mod update;
 pub mod watch;
 pub mod work;
 
