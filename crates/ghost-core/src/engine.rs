@@ -383,6 +383,7 @@ pub struct Engine {
     shadows: Mutex<HashMap<PathBuf, Arc<Shadow>>>,
     servers: tokio::sync::Mutex<HashMap<String, Result<Arc<mcp::Client>, String>>>,
     spare: Mutex<Spare>,
+    rules_of: std::sync::OnceLock<Box<dyn Fn(&Path) -> Option<String> + Send + Sync>>,
 }
 
 /// The second copy on another drive: what waits to be copied, and how it went.
@@ -441,7 +442,16 @@ impl Engine {
             paused: Default::default(),
             servers: Default::default(),
             spare: Default::default(),
+            rules_of: Default::default(),
         })
+    }
+
+    /// Says under which name the command rules of a folder are kept. For apps that give every session a folder of its own.
+    pub fn name_folders(&self, f: impl Fn(&Path) -> Option<String> + Send + Sync + 'static) {
+        let _ = self.rules_of.set(Box::new(f));
+    }
+    fn rule_key(&self, project: &Path) -> String {
+        self.rules_of.get().and_then(|f| f(project)).unwrap_or_else(|| project.to_string_lossy().into())
     }
 
     /// Drops undo data nobody can use any more. Safe to call at any time; each project is cleaned at most once a day.
@@ -493,10 +503,16 @@ impl Engine {
 
     pub fn command_rules(&self, project: &Path) -> Vec<String> {
         let s = self.settings.read().unwrap();
-        [project.to_string_lossy().to_string(), "*".into()].iter().filter_map(|k| s.allowed_commands.get(k)).flatten().cloned().collect()
+        [self.rule_key(project), "*".into()].iter().filter_map(|k| s.allowed_commands.get(k)).flatten().cloned().collect()
     }
     pub fn allow_command(&self, project: &Path, prefix: &str) {
-        let _ = self.update_settings(|s| s.allowed_commands.entry(project.to_string_lossy().into()).or_default().push(prefix.into()));
+        let key = self.rule_key(project);
+        let _ = self.update_settings(|s| {
+            let l = s.allowed_commands.entry(key).or_default();
+            if !l.iter().any(|p| p == prefix) {
+                l.push(prefix.into());
+            }
+        });
     }
     pub fn allow_app(&self, app: &str) {
         let _ = self.update_settings(|s| s.allowed_apps.push(app.into()));

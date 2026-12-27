@@ -2,18 +2,20 @@
 
 use crate::App;
 use patrol_core::diff::File;
-use patrol_core::gh::{self, Account, Issue, IssuePage, Page, Pull, PullPage, Repo, Slug};
+use patrol_core::gh::{self, Account, Found, Issue, IssuePage, Page, Pull, PullPage, Repo, Slug};
 use patrol_core::ghost_core::config::Mode;
 use patrol_core::ghost_core::engine::Answer;
 use patrol_core::ghost_core::services::Service;
-use patrol_core::patrol::{Claim, Reply};
+use patrol_core::patrol::{Claim, Fresh, GoOn, Reply};
 use patrol_core::review::Review;
-use patrol_core::store::Choices;
+use patrol_core::storage::Use;
+use patrol_core::store::{Choices, Own};
+use patrol_core::talk::Talk;
+use patrol_core::watch::Need;
 use patrol_core::work::Work;
-use patrol_core::{media, post, Patrol};
+use patrol_core::{media, post, spend, Patrol};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::Arc;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 
@@ -29,19 +31,19 @@ fn slug(s: &str) -> Res<Slug> {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, ready, quit, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
-        send_back, answer, set_mode, open_pull, discard, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
+        send_back, go_on, push_more, work_page, answer, set_mode, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
     ]
 }
 
 fn settings(p: &Patrol) -> Value {
     let s = p.engine.settings();
-    json!({"ready": s.ready(), "model": s.model, "effort": s.effort, "theme": s.theme, "text_size": s.text_size, "choices": p.choices(), "ghost": p.from_ghost()})
+    json!({"ready": s.ready(), "model": s.model, "effort": s.effort, "theme": s.theme, "text_size": s.text_size, "choices": p.choices(), "own": p.book().own, "allowed": p.allowed(), "ghost": p.from_ghost()})
 }
 
 #[tauri::command]
 async fn boot(app: State<'_, App>) -> Res<Value> {
     let (p, account) = (&app.patrol, gh::account().await);
-    Ok(json!({"account": account, "book": p.book(), "settings": settings(p), "works": p.works(), "version": env!("CARGO_PKG_VERSION"), "home": patrol_core::ghost_core::util::home()}))
+    Ok(json!({"account": account, "book": p.book(), "settings": settings(p), "works": p.works(), "drafts": p.drafts(), "version": env!("CARGO_PKG_VERSION"), "home": patrol_core::ghost_core::util::home()}))
 }
 
 /// The window stays hidden until the interface has drawn itself, so it never flashes white.
@@ -83,7 +85,7 @@ async fn refresh_repo(app: State<'_, App>, name: String) -> Res<Repo> {
 }
 #[tauri::command]
 async fn remove_repo(app: State<'_, App>, name: String) -> Res<Value> {
-    app.patrol.remove_repo(&name).map_err(e)?;
+    app.patrol.remove_repo(&name).await.map_err(e)?;
     Ok(json!(app.patrol.book()))
 }
 #[tauri::command]
@@ -105,8 +107,30 @@ async fn pull(app: State<'_, App>, repo: String, number: u64) -> Res<PullPage> {
 }
 #[tauri::command]
 async fn pull_diff(app: State<'_, App>, repo: String, page: PullPage) -> Res<Value> {
-    let files = app.patrol.pull_diff(&slug(&repo)?, page.pull.number, &page.pull.base, &page.pull.head).await.map_err(e)?;
-    Ok(json!({"files": *files, "wires": app.patrol.wires(&files, &page)}))
+    let c = app.patrol.pull_diff(&slug(&repo)?, page.pull.number, &page.pull.base, &page.pull.head).await.map_err(e)?;
+    Ok(json!({"base": c.base, "files": c.files, "wires": app.patrol.wires(&c.files, &page)}))
+}
+/// What is new in a pull request since a commit somebody has looked at.
+#[tauri::command]
+async fn pull_since(app: State<'_, App>, repo: String, number: u64, base: String, from: String) -> Res<Fresh> {
+    app.patrol.pull_since(&slug(&repo)?, number, &base, &from).await.map_err(e)
+}
+#[tauri::command]
+async fn search(repo: String, pulls: bool, text: String, after: Option<String>) -> Res<Found> {
+    gh::search(&slug(&repo)?, pulls, &text, after.as_deref()).await.map_err(e)
+}
+#[tauri::command]
+async fn inbox(app: State<'_, App>) -> Res<Vec<Need>> {
+    Ok(app.patrol.inbox())
+}
+#[tauri::command]
+async fn put_aside(app: State<'_, App>, keys: Vec<String>) -> Res<()> {
+    app.patrol.put_aside(&keys).map_err(e)
+}
+#[tauri::command]
+async fn look_now(app: State<'_, App>) -> Res<()> {
+    app.patrol.look_soon();
+    Ok(())
 }
 #[tauri::command]
 async fn issue(repo: String, number: u64) -> Res<IssuePage> {
@@ -133,8 +157,8 @@ async fn reply(app: State<'_, App>, repo: String, number: u64, reply: Reply) -> 
     app.patrol.reply(&slug(&repo)?, number, reply).await.map_err(e)
 }
 #[tauri::command]
-async fn merge(app: State<'_, App>, repo: String, number: u64, head: String, how: String) -> Res<()> {
-    app.patrol.merge(&slug(&repo)?, number, &head, &how).await.map_err(e)
+async fn merge(app: State<'_, App>, repo: String, number: u64, head: String, how: String, branch: String) -> Res<String> {
+    app.patrol.merge(&slug(&repo)?, number, &head, &how, &branch).await.map_err(e)
 }
 #[tauri::command]
 async fn comment(app: State<'_, App>, repo: String, number: u64, body: String) -> Res<String> {
@@ -145,8 +169,8 @@ async fn close_issue(app: State<'_, App>, repo: String, number: u64, body: Strin
     app.patrol.close_issue(&slug(&repo)?, number, &body, &reason).await.map_err(e)
 }
 #[tauri::command]
-async fn reopen(repo: String, number: u64) -> Res<()> {
-    post::reopen(&slug(&repo)?, number).await.map_err(e)
+async fn reopen(app: State<'_, App>, repo: String, number: u64) -> Res<()> {
+    app.patrol.reopen(&slug(&repo)?, number).await.map_err(e)
 }
 #[tauri::command]
 async fn label(repo: String, number: u64, labels: Vec<String>) -> Res<()> {
@@ -158,6 +182,24 @@ async fn assign(app: State<'_, App>, repo: String, number: u64) -> Res<()> {
     post::assign(&slug(&repo)?, number, &me).await.map_err(e)
 }
 
+#[tauri::command]
+async fn talk(app: State<'_, App>, repo: String, number: u64) -> Res<Talk> {
+    Ok(app.patrol.talk_about(&repo, number))
+}
+#[tauri::command]
+async fn ask(app: State<'_, App>, repo: String, number: u64, text: String) -> Res<()> {
+    app.patrol.ask(&slug(&repo)?, number, &text).map_err(e)
+}
+#[tauri::command]
+async fn forget_talk(app: State<'_, App>, repo: String, number: u64) -> Res<()> {
+    app.patrol.forget_talk(&repo, number).map_err(e)
+}
+/// An unsent text, or null to forget it.
+#[tauri::command]
+async fn draft(app: State<'_, App>, key: String, value: Value) -> Res<()> {
+    app.patrol.keep_draft(&key, value).map_err(e)
+}
+
 // ---- agents
 
 #[tauri::command]
@@ -165,8 +207,8 @@ async fn claim(app: State<'_, App>, repo: String, claim: Claim) -> Res<Vec<Work>
     app.patrol.claim(&slug(&repo)?, claim).await.map_err(e)
 }
 #[tauri::command]
-async fn work_diff(app: State<'_, App>, id: String) -> Res<Arc<Vec<File>>> {
-    app.patrol.work_diff(&id).await.map_err(e)
+async fn work_diff(app: State<'_, App>, id: String, new: bool) -> Res<Vec<File>> {
+    app.patrol.work_diff(&id, new).await.map_err(e)
 }
 /// The agent's session with all its steps, and the reviewers' opinion of its work.
 #[tauri::command]
@@ -178,6 +220,20 @@ async fn work_log(app: State<'_, App>, id: String) -> Res<Value> {
 #[tauri::command]
 async fn send_back(app: State<'_, App>, id: String, note: String) -> Res<()> {
     app.patrol.send_back(&id, &note).map_err(e)
+}
+/// The pull request of an agent, as it is on GitHub now.
+#[tauri::command]
+async fn work_page(app: State<'_, App>, id: String) -> Res<PullPage> {
+    let w = app.patrol.work(&id).map_err(e)?;
+    app.patrol.pull_page(&slug(&w.repo)?, w.pr_number).await.map_err(e)
+}
+#[tauri::command]
+async fn go_on(app: State<'_, App>, id: String, what: GoOn) -> Res<()> {
+    app.patrol.go_on(&id, what).map_err(e)
+}
+#[tauri::command]
+async fn push_more(app: State<'_, App>, id: String, answer: String) -> Res<Work> {
+    app.patrol.push_more(&id, &answer).await.map_err(e)
 }
 #[tauri::command]
 async fn answer(app: State<'_, App>, session: String, ask: String, answer: Answer) -> Res<()> {
@@ -204,6 +260,31 @@ async fn discard(app: State<'_, App>, id: String) -> Res<()> {
 async fn choices(app: State<'_, App>, choices: Choices) -> Res<Value> {
     app.patrol.set_choices(choices).map_err(e)?;
     Ok(settings(&app.patrol))
+}
+#[tauri::command]
+async fn set_own(app: State<'_, App>, repo: String, own: Own) -> Res<Value> {
+    app.patrol.set_own(&repo, own).map_err(e)?;
+    app.patrol.look_soon();
+    Ok(settings(&app.patrol))
+}
+/// Takes back what an agent was always allowed to run.
+#[tauri::command]
+async fn forbid(app: State<'_, App>, repo: String, command: String) -> Res<Value> {
+    app.patrol.forbid(&repo, &command).map_err(e)?;
+    Ok(settings(&app.patrol))
+}
+#[tauri::command]
+async fn storage(app: State<'_, App>) -> Res<Use> {
+    Ok(app.patrol.storage().await)
+}
+/// Returns how many bytes are free again.
+#[tauri::command]
+async fn clean(app: State<'_, App>) -> Res<u64> {
+    Ok(app.patrol.tidy(true).await)
+}
+#[tauri::command]
+async fn spending() -> Res<spend::Sum> {
+    Ok(spend::overview())
 }
 /// Theme, text size, the model for everything, and how much it thinks. Only what is given changes.
 #[tauri::command]

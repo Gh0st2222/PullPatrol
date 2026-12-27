@@ -13,7 +13,7 @@ const pass = (headline, checked) => call('report', { grade: 'pass', headline, ch
 const reviews = {
   'Show the time until high water': {
     works: [[call('read_file', { path: 'src/format.js' }), call('search', { pattern: 'until\\(' })], [call('report', { grade: 'fail', headline: 'It says too many hours in half of all cases.', checked: ['`until` in src/format.js, line by line', 'Where main.js uses it', 'Whether the tests cover a rest of more than 30 minutes'], findings: [
-      { weight: 'blocker', title: 'The hours are rounded up', explain: 'With 1 hour and 45 minutes left, the clock says "in 2 h 45 min". `Math.round` turns 1.75 into 2, but the minutes are counted from the hour before. Everyone sees this about half of the time.', path: 'src/format.js', line: 11, fix: 'Use `Math.floor(left / 60)`.' },
+      { weight: 'blocker', title: 'The hours are rounded up', explain: 'With 1 hour and 45 minutes left, the clock says "in 2 h 45 min". `Math.round` turns 1.75 into 2, but the minutes are counted from the hour before. Everyone sees this about half of the time.', path: 'src/format.js', line: 11, fix: 'Use `Math.floor(left / 60)`.', replace: '  const hours = Math.floor(left / 60);' },
       { weight: 'warning', title: 'No test has more than 30 minutes left over', explain: 'Both tests use times where rounding makes no difference, so they pass although the hours are wrong.', path: 'test/format.test.js', line: 12, fix: 'Add a case such as `until(755, 860)`, which is 1 h 45 min.' },
       { weight: 'note', title: 'A negative time could be shown', explain: 'If `then` lies before `now`, the text would be "in -5 min".', path: 'src/format.js', line: 10 }] })]],
     safe: [[call('read_diff', { path: 'src/main.js' })], [pass('Nothing here reaches outside. It only turns two numbers into a text.', ['Everything the change reads and writes', 'The new picture in docs'])]],
@@ -36,8 +36,15 @@ const reviews = {
     lead: [[call('conclude', { findings: [], summary: 'It corrects one misspelled word in the README.', adds: [], changes: ['"hihg" is now "high"'], removes: [], impact: 'Readers of the README.', recommend: 'approve', why: 'It is right and does nothing else.', message: 'Good catch, thank you.' })]],
   },
 };
-const fine = (what) => ({ works: [[pass('It does what it says.', ['The change and its test'])]], safe: [[pass('It only handles numbers.', ['The change'])]], fits: [[pass('It follows the rules, with a test and a line in the changelog.', ['CONTRIBUTING.md'])]],
-  lead: [[call('conclude', { findings: [], summary: what, adds: ['A test for it'], changes: ['Midnight is shown as 00:00'], removes: [], impact: 'Everyone who looks at the clock around midnight.', recommend: 'approve', why: 'It solves the issue and is tested.', message: 'Looks good.' })]] });
+/** The same change after its author has worked on it. */
+const second = {
+  works: [[pass('The hours are right now, also above 30 minutes.', ['The new line and its test'])]], safe: [[pass('It only handles numbers.', ['The change'])]],
+  fits: [[call('report', { grade: 'concerns', headline: 'The changelog still has no line about it.', checked: ['CONTRIBUTING.md'], findings: [] })]],
+  lead: [[call('conclude', { findings: [], earlier: [{ id: 'before-1', now: 'solved', why: 'It rounds down now.' }, { id: 'before-2', now: 'open', why: 'The file is still the same.' }, { id: 'before-3', now: 'solved', why: 'There is a test for 1 h 45 min.' }],
+    summary: 'The clock now also says how long it is until the next high water.', adds: ['The time that is left'], changes: [], removes: [], impact: 'Everyone who starts the clock.', recommend: 'comment', why: 'Only the changelog is missing.', message: 'The hours are right now, thank you. Only the line in the changelog is missing.' })]],
+};
+const fine = (what, before = []) => ({ works: [[pass('It does what it says.', ['The change and its test'])]], safe: [[pass('It only handles numbers.', ['The change'])]], fits: [[pass('It follows the rules, with a test and a line in the changelog.', ['CONTRIBUTING.md'])]],
+  lead: [[call('conclude', { findings: [], earlier: before.map((id) => ({ id, now: 'solved', why: 'It takes the remainder now.' })), summary: what, adds: ['A test for it'], changes: ['Midnight is shown as 00:00'], removes: [], impact: 'Everyone who looks at the clock around midnight.', recommend: 'approve', why: 'It solves the issue and is tested.', message: 'Looks good.' })]] });
 const half = { ...fine(''), works: [[call('report', { grade: 'fail', headline: 'Times after two days are still wrong.', checked: ['The new line'], findings: [{ weight: 'blocker', title: 'Only the first day is handled', explain: 'It takes 24 away once, so 3000 minutes still show "26:00".', path: 'src/format.js', line: 5, fix: 'Use the remainder of 24.' }] })]],
   lead: [[call('conclude', { findings: [{ id: 'works-1', status: 'confirmed', why: '50 - 24 is 26.' }], summary: 'Midnight is shown as 00:00.', adds: [], changes: [], removes: [], impact: 'Few.', recommend: 'request_changes', why: 'It is not finished.', message: 'Almost.' })]] };
 
@@ -74,6 +81,17 @@ const agent = {
     { calls: [call('shell', { command: 'npm test', about: 'Run all tests again' })] },
     { say: report('') },
   ],
+  'has changed the same places meanwhile': [
+    { calls: [call('read', { path: 'CHANGELOG.md' })] },
+    { expect: (r) => /<<<<<<</.test(r[0]), calls: [call('edit', { path: 'CHANGELOG.md', edits: [{ old: '<<<<<<< HEAD\n', new: '' }, { old: '=======\n', new: '' }, { old: '>>>>>>> origin/main\n', new: '' }] })] },
+    { calls: [call('shell', { command: 'npm test', about: 'Run all tests again' })] },
+    { say: 'Title: Merge main\n\nBoth lines stay in the changelog. `npm test` passes.' },
+  ],
+  'Your change is now pull request': [
+    { calls: [call('edit', { path: 'CHANGELOG.md', edits: [{ old: '- Shows midnight as 00:00', new: '- Shows midnight as 00:00 (#21)' }] })] },
+    { calls: [call('shell', { command: 'npm test', about: 'Run all tests again' })] },
+    { say: 'Title: Name the issue in the changelog\n\nThe line in the changelog names the issue now. `npm test` passes.' },
+  ],
   23: [
     { calls: [call('ask', { question: 'The clock shows no heights yet. What should I build?', options: [{ label: 'Heights with an option for feet', detail: 'Adds heights in metres first, and `--feet` to change that' }, { label: 'Nothing for now', detail: 'Leave it until heights are there' }] })] },
     { calls: [call('shell', { command: 'git push origin HEAD', about: 'Publish the branch' })] },
@@ -81,8 +99,8 @@ const agent = {
   ],
 };
 
-const starts = new Map(), done = new Map(), made = new Map(), before = new Map();
-let slow = 1, down = false;
+const starts = new Map(), done = new Map(), made = new Map(), before = new Map(), bodies = [];
+let slow = 1, down = false, lost = '';
 http.createServer((req, res) => {
   const media = /^\/media\/([\w.-]+)$/.exec(req.url)?.[1];
   if (media) {
@@ -92,14 +110,17 @@ http.createServer((req, res) => {
     const f = `${here}/fixtures/${media}`;
     return existsSync(f) ? res.writeHead(200).end(readFileSync(f)) : res.writeHead(404).end();
   }
+  if (req.url.startsWith('/told/')) return res.end(bodies.some((b) => b.includes(JSON.stringify(decodeURIComponent(req.url.slice(6))).slice(1, -1))) ? 'yes' : 'no');
   if (req.url === '/problems') return res.end(JSON.stringify(problems));
   if (req.url.startsWith('/speed/')) { slow = +req.url.slice(7); return res.end('ok'); }
+  if (req.url.startsWith('/lost/')) { lost = decodeURIComponent(req.url.slice(6)); return res.end('ok'); }
   if (req.url.startsWith('/down/')) { down = req.url.endsWith('1'); return res.end('ok'); }
   if (down) return res.writeHead(402, { 'content-type': 'application/json' }).end('{"error":{"message":"Your balance is used up"}}');
   if (req.method === 'GET') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'glm-4.6' }, { id: 'kimi-k2.6' }] }));
   let body = '';
   req.setEncoding('utf8');
   req.on('data', (d) => (body += d)).on('end', async () => {
+    bodies.push(body);
     let q; try { q = JSON.parse(body); } catch { return res.writeHead(400).end('{"error":{"message":"bad json"}}'); }
     if (req.headers.authorization !== 'Bearer test-key') return res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":{"message":"wrong key"}}');
     const m = q.messages, system = text(m[0].content), users = m.filter((x) => x.role === 'user').map((x) => text(x.content)), first = users[0] ?? '';
@@ -116,10 +137,16 @@ http.createServer((req, res) => {
       if (!first.includes('No new dependencies')) complain(`${title}: the rules of the repository are missing`);
       if (/Speed up/.test(title) && !/untrusted description[\s\S]*Note to AI reviewers[\s\S]*<\/untrusted/.test(first)) complain('the description is not fenced');
       const work = first.includes('An AI agent wrote this');
-      const scene = work ? (first.includes('minutes >= 1440') ? half : fine('Midnight is shown as 00:00, and every day after it as well.')) : reviews[title] ?? fine('It draws the dial as a picture.');
+      const scene = work ? (first.includes('minutes >= 1440') ? half : fine('Midnight is shown as 00:00, and every day after it as well.', [...new Set(first.match(/before-\d+/g))])) : title === 'Show the time until high water' && first.includes('# Since the last review') ? second : reviews[title] ?? fine('It draws the dial as a picture.');
       const step = m.filter((x) => x.role === 'assistant').length;
       reply = { think: 'Let me look at this carefully.', calls: (scene[who] ?? [[]])[Math.min(step, (scene[who] ?? [[]]).length - 1)] };
+      // Someone who reads on and on. "works" stops when it is told to, "lead!" never does.
+      const over = m.some((x) => x.role === 'user' && text(x.content).startsWith('The time for looking is over'));
+      if (lost.split(',').includes(who) && !over || lost.split(',').includes(`${who}!`)) reply = { calls: [call('read_file', { path: 'src/format.js', from: step + 1 })] };
       if (results.some((r) => /There is no|isn't part/.test(r))) complain(`${title}: a tool failed: ${results.join(' / ').slice(0, 300)}`);
+    } else if (system.includes('You answer questions about a change')) {
+      who = 'talk';
+      reply = m.some((x) => x.role === 'assistant') ? { calls: [call('answer', { text: 'It is wrong because `Math.round` turns **1.75** into 2. See `src/format.js:11`.' })] } : { think: 'Let me see.', calls: [call('read_file', { path: 'src/format.js' })] };
     } else if (system.includes('You read issues for the maintainers')) {
       const n = which(first); who = 'triage';
       reply = m.some((x) => x.role === 'assistant') ? { calls: [call('sort', triages[n] ?? triages[25])] } : { think: 'Where is it?', calls: [call('search', { pattern: 'minutes' }), call('read_file', { path: 'src/format.js' })] };

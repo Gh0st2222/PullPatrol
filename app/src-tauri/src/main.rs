@@ -2,19 +2,22 @@
 
 mod commands;
 mod files;
+mod frame;
+mod notice;
 
-use patrol_core::ghost_core::engine::Kind;
-use patrol_core::review::State;
-use patrol_core::work::Stage;
 use patrol_core::{News, Patrol};
 use std::sync::Arc;
-use tauri::{Emitter, Manager, UserAttentionType, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 pub struct App {
     pub patrol: Arc<Patrol>,
 }
 
 fn main() {
+    // The uninstaller asks for this when the user wants nothing to stay.
+    if std::env::args().any(|a| a == "--forget") {
+        return patrol_core::forget();
+    }
     let mut builder = tauri::Builder::default();
     let mut context = tauri::generate_context!();
     let quiet = std::env::var("PULLPATROL_QUIET").is_ok();
@@ -43,27 +46,25 @@ fn main() {
         })
         .setup(move |app| {
             let h = app.handle().clone();
+            let told = notice::Told::default();
             let patrol = tauri::async_runtime::block_on(async {
                 Patrol::new(Arc::new(move |n: News| {
                     let _ = h.emit("news", &n);
-                    let done = match &n {
-                        News::Review { review } => review.work.is_empty() && matches!(review.state, State::Done | State::Failed),
-                        News::Work { work } => matches!(work.stage, Stage::Ready | Stage::Failed | Stage::Nothing),
-                        News::Agent { event } => matches!(event.kind, Kind::Ask { .. }),
-                        _ => false,
-                    };
-                    // The button in the taskbar lights up when there is something to look at.
-                    if let Some(w) = h.get_webview_window("main").filter(|w| done && !quiet && !w.is_focused().unwrap_or(true)) {
-                        let _ = w.request_user_attention(Some(UserAttentionType::Informational));
+                    if let Some(x) = told.worth(&n) {
+                        notice::show(&h, x);
                     }
                 }))
             });
-            app.manage(App { patrol });
-            std::thread::spawn(patrol_core::media::tidy);
+            app.manage(App { patrol: patrol.clone() });
+            tauri::async_runtime::spawn(patrol.keep_watch());
+            if let Some(w) = app.get_webview_window("main") {
+                frame::restore(&w, quiet);
+            }
             Ok(())
         })
         .on_window_event(|w, e| {
             if let WindowEvent::CloseRequested { api, .. } = e {
+                frame::keep(w);
                 let n = w.state::<App>().patrol.running();
                 if n > 0 {
                     api.prevent_close();

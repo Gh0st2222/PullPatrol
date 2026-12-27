@@ -1,0 +1,29 @@
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+      - run: npm ci --prefix app/ui --no-fund --no-audit
+      - run: npm run check --prefix app/ui
+      - run: npm run build --prefix app/ui
+      - run: node tools/licences.mjs check
+      - run: cargo test --locked -p patrol-core -p patrol-app -p patrol-cli

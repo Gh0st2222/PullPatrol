@@ -13,7 +13,7 @@ export default async (t) => {
   await t.click('Select 21', '.box'); await t.click('Select 23', '.box'); await t.click('Give to agents'); await t.sees('Give 2 issues to agents'); await t.shot('33-claim');
   if (!(await t.js("document.querySelector('.sheet .sw').classList.contains('on')"))) await t.click('Assign the issues to me');
   await t.click('Start 2 agents'); await t.until("document.querySelectorAll('.rows .item').length === 2"); await t.sleep(700); await t.shot('34-working');
-  await t.until("document.body.innerText.includes('Has a question for you')", 30000); await t.click('Show heights in feet', '.item .open'); await t.sees('What should I build?'); await t.shot('35-question');
+  await t.until("document.body.innerText.includes('Has a question for you')", 30000); await t.click('Show heights in feet', '.item .open'); await t.sees('What should I build?'); t.check('its question is announced', t.notices().some((x) => x.title === 'An agent has a question'), JSON.stringify(t.notices())); await t.shot('35-question');
   await t.click('Nothing for now', '.card button'); await t.sees('git push origin HEAD', 20000); await t.shot('36-permission'); await t.click('Refuse', '.card .btn'); await t.click('Refuse', '.card .btn');
   await t.until("[...document.querySelectorAll('.rows .item')].some(i => /heights/.test(i.innerText) && !/Working|Has a question|Checking/.test(i.innerText))", 30000); await t.shot('37-nothing');
   t.check('the refused push did not happen', !t.posted().some((x) => /pulls$/.test(x.path)));

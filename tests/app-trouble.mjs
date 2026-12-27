@@ -14,6 +14,14 @@ export default async (t) => {
   t.check('a failed review lights no lamp', await t.js("document.querySelectorAll('.item.on .lamps svg:is(.pass, .fail, .concerns)').length") === 0);
   await t.down(false); await t.key('r'); await t.sees('The AI would ask for changes', 30000);
 
+  // Reviewers that read on and on are brought to an end. Without a lead their findings are shown, but not as checked.
+  await t.lost('works,safe'); await t.key('r'); await t.until("document.querySelector('.foot')?.innerText.includes('just now') && !document.body.innerText.includes('Stop the review')", 60000); await t.sees('The AI would ask for changes');
+  t.check('an endless reader still hands in its report', !(await t.has('looked around')) && await t.has('It says too many hours'));
+  await t.lost('lead!'); await t.key('r'); await t.sees('This review is only half finished', 60000); await t.shot('81-half');
+  t.check('findings without a lead are shown as not checked', await t.has('Not checked') && await t.has('The hours are rounded up') && await t.has('AI: half finished'));
+  t.check('and nothing is ticked to go out', await (async () => { await t.key('x'); await t.until("document.querySelector('.sheet textarea')"); const n = await t.js("document.querySelectorAll('.sheet [role=checkbox][aria-checked=true], .sheet input:checked').length"); await t.shot('81-half-send'); await t.key('Escape'); return n === 0; })());
+  await t.lost(''); await t.key('r'); await t.sees('The AI would ask for changes', 30000);
+
   // Someone pushes while the window still shows the old version.
   t.edit((w) => { w.pulls.find((p) => p.number === 12).headRefOid = t.world.heads[15]; });
   await t.key('a'); await t.click('Approve', '.sheet .btn'); await t.sees('There are newer commits'); await t.shot('82-newer');

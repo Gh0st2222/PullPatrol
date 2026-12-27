@@ -71,11 +71,22 @@ Problems found on rereading, and what changed:
 11. *You may not have the right to push.* Then the branch goes to your fork.
 12. *An agent that fixes an issue has to run code from the repository.* That isn't a sandbox, and the app says so. Risky commands ask first.
 
-Left out of the first version, so that nothing is half done: other platforms than Windows, GitLab, reviews that start by themselves, an agent that pushes to someone else's pull request, and teams that share reviews.
+Before the first release came a third look, at living with it for months:
+
+13. *What someone typed was gone after Escape.* Unsent texts are kept until they are sent, also over a restart.
+14. *Copies pile up.* An agent's copy goes when its pull request is merged or closed, unless it holds something that was never pushed. Clones come without old file versions, and the ones unused for longest go above a limit.
+15. *A second review started from zero.* It now says what is new and which earlier problems are solved. An earlier blocker that is still open holds back an approval like a new one.
+16. *An agent stopped where the discussion begins.* It goes on with the comments the user picks, failed checks and conflicts. Comments are untrusted text, so they can point out mistakes but not give permission.
+17. *Nobody presses reload.* GitHub is asked every few minutes, with one request for four repositories. Open lists change in place, and an open dialog is left alone.
+18. *Reviews that start by themselves spend money unseen.* They are off at first, count only pull requests opened after switching them on, start three at a time, and stop at the monthly limit.
+
+Left out of the first version, so that nothing is half done: other platforms than Windows, GitLab, an agent that pushes to someone else's pull request, and teams that share reviews.
 
 ## Design
 
-**Idea: the signal box.** Someone looks after many tracks and has to see the state of each without reading. So the three lamps are the one thing with colour. Everything else is quiet, and a colour never carries a meaning alone: a passed lamp has a tick, a concern a bar, a failure a cross.
+**Idea: the signal box.** Someone looks after many tracks and has to see the state of each without reading. So green, amber and red belong to the three lamps. Purple, the colour of the brand, marks what can be done and what is chosen. Everything else is quiet, and a colour never carries a meaning alone: a passed lamp has a tick, a concern a bar, a failure a cross.
+
+**Brand:** electric purple `#9D17FF`, white, obsidian `#0D0E12` and slate `#1E2028`. Names and headings are in Outfit, code in JetBrains Mono, longer text in Hanken Grotesk. The pictures are in `docs/brand`: the logo, the badge for icons, and the logo with the name. The app has smaller copies of them.
 
 - Three columns: where you are, the list, and the one you're looking at. The decision bar stays at the bottom of the third, always in the same place.
 - Text for people first, code second. File names and lines are links into the diff.

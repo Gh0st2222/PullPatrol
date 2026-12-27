@@ -5,21 +5,24 @@ use crate::gh::{self, Issue, IssuePage, Page, Pull, PullPage, Repo, Slug};
 use crate::mirror::{Mirror, Range};
 use crate::post::{self, Remark};
 use crate::proc::git;
-use crate::review::{self, Choice, Finding, Material, Review, Sent, State, Weight};
-use crate::store::{self, Book, Choices, Key};
+use crate::review::{self, Choice, Finding, House, Material, Review, Sent, Since, State, Weight};
+use crate::storage::{self, Use};
+use crate::store::{self, Book, Choices, Drafts, Key, Own};
+use crate::talk::{self, Talk, Turn};
 use crate::triage::{self, Triage};
 use crate::tripwire::{self, Wire};
-use crate::work::{self, Stage, Work};
-use crate::{media, rules};
+use crate::watch::{self, Need};
+use crate::work::{self, Echo, Stage, Work};
+use crate::{media, rules, spend};
 use anyhow::{anyhow, bail, ensure};
 use ghost_core::config::Mode;
 use ghost_core::engine::{Event, Kind};
-use ghost_core::util::now_ms;
+use ghost_core::util::{home, now_ms};
 use ghost_core::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Semaphore};
@@ -35,6 +38,27 @@ pub enum News {
     WorkGone { id: String },
     /// From an agent that works on an issue.
     Agent { event: Box<Event> },
+    /// Questions about a pull request.
+    Talk { talk: Box<Talk> },
+    /// How far the download of a repository is. Empty at its end.
+    Fetching { repo: String, how: String },
+    /// GitHub was asked what is open. `changed` are the repositories where something is different now.
+    Looked { at: i64, trouble: String, changed: Vec<String> },
+    /// There is a newer version of the app.
+    Update { version: String, url: String },
+}
+
+/// A change with the commit it branched off from.
+pub struct Change {
+    pub base: String,
+    pub files: Vec<File>,
+}
+
+/// What is new since somebody last looked.
+#[derive(Serialize, Clone, Debug)]
+pub struct Fresh {
+    pub since: Since,
+    pub files: Vec<File>,
 }
 
 type Sink = Arc<dyn Fn(News) + Send + Sync>;
@@ -48,17 +72,35 @@ pub struct Patrol {
     book: Mutex<Book>,
     reviews: Mutex<BTreeMap<String, Review>>,
     triages: Mutex<BTreeMap<Key, Triage>>,
-    works: Mutex<BTreeMap<String, Work>>,
+    works: Arc<Mutex<BTreeMap<String, Work>>>,
+    talks: Mutex<BTreeMap<Key, Talk>>,
+    drafts: Mutex<Drafts>,
     /// Running jobs by the id of what they work on.
     cancels: Mutex<HashMap<String, CancellationToken>>,
     ends: Arc<Ends>,
     review_seats: Arc<Semaphore>,
     agent_seats: Arc<Semaphore>,
     /// Diffs that were looked at, by repository and commits.
-    diffs: Mutex<Vec<(String, Arc<Vec<File>>)>>,
+    diffs: Mutex<Vec<(String, Arc<Change>)>>,
     /// Open issues as last seen, to find doubles.
     issues: Mutex<HashMap<String, Vec<Issue>>>,
+    /// What was open when GitHub was last asked.
+    now: Mutex<Vec<gh::Now>>,
+    nudge: tokio::sync::Notify,
+    looking: tokio::sync::Mutex<()>,
+    cleaning: tokio::sync::Mutex<()>,
     sink: Sink,
+}
+
+/// What an agent shall take care of on its open pull request.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct GoOn {
+    pub note: String,
+    /// Addresses of the comments to answer.
+    pub comments: Vec<String>,
+    pub checks: bool,
+    pub conflicts: bool,
 }
 
 /// How issues are claimed.
@@ -102,6 +144,15 @@ impl Patrol {
                 out(News::Agent { event: Box::new(e) });
             }
         }));
+        let heard = sink.clone();
+        crate::mirror::listen(move |slug, how| heard(News::Fetching { repo: slug.to_string(), how: how.into() }));
+        let works = Arc::new(Mutex::new(store::works()));
+        // Every agent has a folder of its own, but what is always allowed counts for the repository.
+        let (folders, at) = (works.clone(), home().join("work"));
+        engine.name_folders(move |p| {
+            let id = p.strip_prefix(&at).ok()?.components().next()?.as_os_str().to_string_lossy().into_owned();
+            folders.lock().unwrap().get(&id).map(|w: &Work| w.repo.clone())
+        });
         let book = Book::load();
         let (r, a) = (book.choices.reviews.clamp(1, 8), book.choices.agents.clamp(1, 8));
         Arc::new(Self {
@@ -109,13 +160,19 @@ impl Patrol {
             book: Mutex::new(book),
             reviews: Mutex::new(store::reviews()),
             triages: Mutex::new(store::triages()),
-            works: Mutex::new(store::works()),
+            works,
+            talks: Mutex::new(store::talks()),
+            drafts: Mutex::new(store::drafts()),
             cancels: Default::default(),
             ends,
             review_seats: Arc::new(Semaphore::new(r)),
             agent_seats: Arc::new(Semaphore::new(a)),
             diffs: Default::default(),
             issues: Default::default(),
+            now: Default::default(),
+            nudge: Default::default(),
+            looking: Default::default(),
+            cleaning: Default::default(),
             sink,
         })
     }
@@ -130,6 +187,8 @@ impl Patrol {
     }
     pub fn set_choices(&self, mut c: Choices) -> anyhow::Result<()> {
         (c.reviews, c.agents) = (c.reviews.clamp(1, 8), c.agents.clamp(1, 8));
+        c.limit = if c.limit.is_finite() { c.limit.clamp(0.0, 100_000.0) } else { 0.0 };
+        self.nudge.notify_one();
         let mut b = self.book.lock().unwrap();
         for (seats, old, new) in [(&self.review_seats, b.choices.reviews, c.reviews), (&self.agent_seats, b.choices.agents, c.agents)] {
             if new > old {
@@ -142,6 +201,44 @@ impl Patrol {
         }
         b.choices = c;
         b.save()
+    }
+    pub fn set_own(&self, repo: &str, mut own: Own) -> anyhow::Result<()> {
+        let mut b = self.book.lock().unwrap();
+        // Only what comes after the switch is reviewed by itself. Nobody wants to pay for a hundred old ones.
+        own.since = match b.own.get(repo) { _ if !own.auto => 0, Some(o) if o.auto => o.since, _ => now_ms() };
+        b.own.insert(repo.into(), own);
+        b.save()
+    }
+    fn house(&self, repo: &str) -> House {
+        let b = self.book.lock().unwrap();
+        House { instructions: b.own.get(repo).map(|o| o.instructions.clone()).unwrap_or_default(), language: b.choices.language.clone() }
+    }
+
+    /// Commands agents may run without asking, by repository.
+    pub fn allowed(&self) -> BTreeMap<String, Vec<String>> {
+        self.engine.settings().allowed_commands
+    }
+    pub fn forbid(&self, repo: &str, command: &str) -> anyhow::Result<()> {
+        self.engine.update_settings(|s| {
+            if let Some(l) = s.allowed_commands.get_mut(repo) {
+                l.retain(|c| c != command);
+            }
+            s.allowed_commands.retain(|_, l| !l.is_empty());
+        })
+    }
+
+    pub fn drafts(&self) -> Drafts {
+        self.drafts.lock().unwrap().clone()
+    }
+    /// Keeps an unsent text, or forgets it.
+    pub fn keep_draft(&self, key: &str, value: Value) -> anyhow::Result<()> {
+        let mut d = self.drafts.lock().unwrap();
+        if value.is_null() {
+            d.remove(key);
+        } else {
+            d.insert(key.into(), value);
+        }
+        store::save_drafts(&d)
     }
     fn keep_repo(&self, r: Repo) -> anyhow::Result<()> {
         let mut b = self.book.lock().unwrap();
@@ -170,9 +267,25 @@ impl Patrol {
         b.open = name.into();
         b.save()
     }
-    pub fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
-        ensure!(!self.works.lock().unwrap().values().any(|w| w.repo.eq_ignore_ascii_case(name) && w.busy()), "Agents still work on issues of this repository. Stop them first.");
+    /// Takes a repository off the list, with everything that was kept for it here.
+    pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
+        let mine: Vec<Work> = self.works.lock().unwrap().values().filter(|w| w.repo.eq_ignore_ascii_case(name)).cloned().collect();
+        ensure!(!mine.iter().any(Work::busy), "Agents still work on issues of this repository. Stop them first.");
+        ensure!(!mine.iter().any(|w| w.stage != Stage::Opened && !w.files.is_empty()), "Agents have finished work for this repository that nobody has sent yet. Open the pull requests or throw the work away first. You find it under Agents.");
+        ensure!(!self.reviews.lock().unwrap().values().any(|r| r.repo.eq_ignore_ascii_case(name) && r.state == State::Running), "A review of this repository is still running. Stop it first.");
+        for w in &mine {
+            self.discard(&w.id).await?;
+        }
+        Mirror::at(&Slug::parse(name)?).delete().await?;
+        let old: Vec<Review> = self.reviews.lock().unwrap().values().filter(|r| r.repo.eq_ignore_ascii_case(name)).cloned().collect();
+        old.iter().for_each(|r| self.drop_review(&r.id));
+        self.triages.lock().unwrap().retain(|k, _| { let gone = k.0.eq_ignore_ascii_case(name); if gone { store::drop_triage(&k.0, k.1) } !gone });
+        self.talks.lock().unwrap().retain(|k, _| { let gone = k.0.eq_ignore_ascii_case(name); if gone { store::drop_talk(&k.0, k.1) } !gone });
+        self.engine.update_settings(|s| s.allowed_commands.retain(|k, _| !k.eq_ignore_ascii_case(name)))?;
+        self.now.lock().unwrap().retain(|n| !n.name.eq_ignore_ascii_case(name));
         let mut b = self.book.lock().unwrap();
+        b.own.retain(|k, _| !k.eq_ignore_ascii_case(name));
+        b.aside.retain(|k, _| !k.split('#').next().unwrap_or("").eq_ignore_ascii_case(name));
         b.repos.retain(|r| !r.name.eq_ignore_ascii_case(name));
         if b.open.eq_ignore_ascii_case(name) {
             b.open = b.repos.first().map(|r| r.name.clone()).unwrap_or_default();
@@ -186,6 +299,11 @@ impl Patrol {
             Some(r) => Ok(r),
             None => gh::repo(slug).await,
         }
+    }
+
+    fn drop_review(&self, id: &str) {
+        self.reviews.lock().unwrap().remove(id);
+        store::drop_review(id);
     }
 
     /// The newest review of a pull request.
@@ -258,29 +376,57 @@ impl Patrol {
     }
 
     /// The diff of a pull request. The local clone is quickest when it has the commits. Otherwise GitHub is asked, so nobody waits for a clone.
-    pub async fn pull_diff(&self, slug: &Slug, number: u64, base: &str, head: &str) -> anyhow::Result<Arc<Vec<File>>> {
+    pub async fn pull_diff(&self, slug: &Slug, number: u64, base: &str, head: &str) -> anyhow::Result<Arc<Change>> {
         let key = format!("{slug}#{number}@{head}");
         if let Some(d) = self.cached(&key) {
             return Ok(d);
         }
         let m = Mirror::at(slug);
         let onto = format!("refs/remotes/origin/{base}");
-        let files = if m.has(head).await && m.commit(&onto).await.is_ok() {
-            m.diff(&m.range(&onto, head).await?).await?
+        let here = |r: Range| async { anyhow::Ok(Change { files: m.diff(&r).await?, base: r.base }) };
+        let change = if m.has(head).await && m.commit(&onto).await.is_ok() {
+            here(m.of_pull(number, base, head).await?).await?
         } else {
-            match gh::raw(&format!("repos/{slug}/pulls/{number}"), "application/vnd.github.diff").await {
-                Ok(b) => diff::parse(&String::from_utf8_lossy(&b)),
+            let (text, from) = (format!("repos/{slug}/pulls/{number}"), gh::fork_point(slug, number, base, head));
+            match tokio::join!(gh::raw(&text, "application/vnd.github.diff"), from) {
+                // Without the commit it began at, only the old versions of pictures are missing.
+                (Ok(b), from) => Change { files: diff::parse(&String::from_utf8_lossy(&b)), base: from.unwrap_or_default() },
                 // GitHub gives out no diff above a certain size.
-                Err(_) => m.diff(&m.pull(number, base).await?).await?,
+                (Err(_), _) => here(m.pull(number, base).await?).await?,
             }
         };
-        Ok(self.remember(key, files))
+        Ok(self.remember(key, change))
     }
-    fn cached(&self, key: &str) -> Option<Arc<Vec<File>>> {
+
+    /// What is different in a change since it was at another commit.
+    async fn compare(m: &Mirror, now: &Range, old: &str, at: i64) -> Since {
+        let look = async {
+            m.bring(old).await?;
+            let then = m.range(&now.onto, old).await?;
+            anyhow::Ok(diff::moved(&m.diff(&then).await?, &m.diff(now).await?, &m.names(old, &now.head).await?))
+        };
+        match look.await {
+            Ok((files, gone)) => Since { head: old.into(), at, files, gone, lost: false },
+            Err(_) => Since { head: old.into(), at, lost: true, ..Default::default() },
+        }
+    }
+    /// The same for the interface, with the difference between the two versions as a diff.
+    pub async fn pull_since(&self, slug: &Slug, number: u64, base: &str, old: &str) -> anyhow::Result<Fresh> {
+        let m = Mirror::at(slug);
+        let now = m.pull(number, base).await?;
+        let since = Self::compare(&m, &now, old, 0).await;
+        ensure!(!since.lost, "The version you looked at isn't on GitHub any more, so nobody can say what is new.");
+        let mut files = m.diff(&Range { onto: old.into(), base: old.into(), head: now.head }).await?;
+        // The branch can also have taken in changes of others meanwhile. Those aren't part of this one.
+        files.retain(|f| since.files.contains(&f.path) || since.gone.contains(&f.path));
+        Ok(Fresh { since, files })
+    }
+
+    fn cached(&self, key: &str) -> Option<Arc<Change>> {
         self.diffs.lock().unwrap().iter().find(|(k, _)| k == key).map(|(_, d)| d.clone())
     }
-    fn remember(&self, key: String, files: Vec<File>) -> Arc<Vec<File>> {
-        let d = Arc::new(files);
+    fn remember(&self, key: String, c: Change) -> Arc<Change> {
+        let d = Arc::new(c);
         let mut all = self.diffs.lock().unwrap();
         all.retain(|(k, _)| *k != key);
         all.push((key, d.clone()));
@@ -299,7 +445,7 @@ impl Patrol {
             return m.file(sha, path).await?.ok_or_else(|| anyhow!("The file isn't in this version."));
         }
         ensure!(sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "This isn't a commit.");
-        let path: String = crate::mirror::clean(path)?.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let path = gh::encode(&crate::mirror::clean(path)?);
         gh::raw(&format!("repos/{slug}/contents/{path}?ref={sha}"), "application/vnd.github.raw").await
     }
 
@@ -311,6 +457,12 @@ impl Patrol {
         let m = s.full(if wanted.is_empty() { &s.model } else { wanted });
         ensure!(m.split_once(':').is_some_and(|(of, _)| s.usable(of)), "The model {m} comes from a service that isn't connected. Choose another one in Settings.");
         Ok(m)
+    }
+
+    /// The model for something new, if the month's limit allows it.
+    fn start(&self, wanted: &str) -> anyhow::Result<String> {
+        spend::check(self.choices().limit)?;
+        self.model(wanted)
     }
 
     fn begin(&self, id: &str) -> CancellationToken {
@@ -337,7 +489,7 @@ impl Patrol {
 
     /// Starts a review of a pull request and returns at once.
     pub fn start_review(self: &Arc<Self>, slug: &Slug, number: u64, title: &str, wish: &str) -> anyhow::Result<Review> {
-        let model = self.model(&self.choices().review_model)?;
+        let model = self.start(&self.choices().review_model)?;
         let repo = slug.to_string();
         let old = self.review_of(&repo, number);
         if let Some(r) = old.as_ref().filter(|r| r.state == State::Running) {
@@ -355,11 +507,9 @@ impl Patrol {
             // A review that didn't get anywhere doesn't replace one that did.
             if done.state == State::Done {
                 let gone: Vec<String> = me.reviews.lock().unwrap().values().filter(|x| x.number == number && x.repo == done.repo && x.work.is_empty() && x.id != done.id).map(|x| x.id.clone()).collect();
-                for g in gone {
-                    me.reviews.lock().unwrap().remove(&g);
-                    store::drop_review(&g);
-                }
+                gone.iter().for_each(|g| me.drop_review(g));
             }
+            spend::add("review", &done.repo, done.usage.cost);
             let _ = store::save_review(&done);
         });
         Ok(r)
@@ -374,10 +524,13 @@ impl Patrol {
             let page = gh::pull_page(slug, r.number).await?;
             let m = Mirror::at(slug);
             let range = tokio::select! { x = m.pull(r.number, &page.pull.base) => x?, _ = cancel.cancelled() => bail!("Stopped.") };
-            let see = self.choices().pictures && self.engine.model(&r.model).vision;
-            let pictures = if see { media::for_model(&page.html, slug).await } else { vec![] };
-            let p = page.pull;
-            let material = Material { title: p.title, description: page.text, author: p.author, newcomer: p.newcomer, said: page.said, closes: page.closes, failing: page.checks.into_iter().filter(|c| c.state == "bad").map(|c| c.name).collect(), pictures, wish: wish.into() };
+            // What was found last time, if there are other commits now.
+            let old = self.reviews.lock().unwrap().values().filter(|x| x.repo == r.repo && x.number == r.number && x.work.is_empty() && x.state == State::Done && x.head != range.head).max_by_key(|x| x.started).cloned();
+            if let Some(o) = old {
+                let since = Self::compare(&m, &range, &o.head, o.started).await;
+                r.follow(&o, since);
+            }
+            let material = self.material(slug, page, &r.model, wish).await;
             anyhow::Ok((m, range, material))
         };
         match begin.await {
@@ -392,10 +545,77 @@ impl Patrol {
         }
     }
 
+    async fn material(&self, slug: &Slug, page: PullPage, model: &str, wish: &str) -> Material {
+        let see = self.choices().pictures && self.engine.model(model).vision;
+        let pictures = if see { media::for_model(&page.html, slug).await } else { vec![] };
+        let p = page.pull;
+        let passed = page.checks.iter().filter(|c| c.state == "ok").map(|c| c.name.clone()).collect();
+        Material { passed, title: p.title, description: page.text, author: p.author, newcomer: p.newcomer, said: page.said, closes: page.closes, failing: page.checks.into_iter().filter(|c| c.state == "bad").map(|c| c.name).collect(), pictures, wish: wish.into(), house: self.house(&slug.to_string()) }
+    }
+
+    // ---- questions
+
+    pub fn talk_about(&self, repo: &str, number: u64) -> Talk {
+        self.talks.lock().unwrap().get(&(repo.to_string(), number)).cloned().unwrap_or_else(|| Talk { repo: repo.into(), number, turns: vec![] })
+    }
+    fn tell_turn(&self, key: &Key, t: &Turn) {
+        let talk = {
+            let mut all = self.talks.lock().unwrap();
+            let talk = all.entry(key.clone()).or_insert_with(|| Talk { repo: key.0.clone(), number: key.1, turns: vec![] });
+            match talk.turns.iter_mut().find(|x| x.id == t.id) {
+                Some(x) => *x = t.clone(),
+                None => talk.turns.push(t.clone()),
+            }
+            let n = talk.turns.len();
+            talk.turns.drain(..n.saturating_sub(talk::KEEP));
+            talk.clone()
+        };
+        if t.state != State::Running || t.step.is_empty() {
+            let _ = store::save_talk(&talk);
+        }
+        (self.sink)(News::Talk { talk: Box::new(talk) });
+    }
+    /// Asks something about a pull request. One question at a time, because each one builds on the answers before.
+    pub fn ask(self: &Arc<Self>, slug: &Slug, number: u64, text: &str) -> anyhow::Result<()> {
+        ensure!(!text.trim().is_empty(), "Write a question first.");
+        let model = self.start(&self.choices().review_model)?;
+        let key = (slug.to_string(), number);
+        let before = self.talk_about(&key.0, number).turns;
+        ensure!(!before.iter().any(|t| t.state == State::Running), "The last question is still being answered.");
+        let t = Turn { id: ghost_core::util::id("ask"), ask: ghost_core::util::clip(text.trim(), 8_000), state: State::Running, at: now_ms(), ..Default::default() };
+        self.tell_turn(&key, &t);
+        let cancel = self.begin(&t.id);
+        let (me, slug) = (self.clone(), slug.clone());
+        tokio::spawn(async move {
+            let (id, mut t2) = (t.id.clone(), t.clone());
+            let work = async {
+                let page = gh::pull_page(&slug, number).await?;
+                let m = Mirror::at(&slug);
+                let range = m.pull(number, &page.pull.base).await?;
+                t2.head.clone_from(&range.head);
+                let review = me.review_of(&key.0, number).filter(|r| r.state == State::Done && r.head == range.head);
+                let material = me.material(&slug, page, &model, "").await;
+                anyhow::Ok(talk::run(talk::Job { engine: &me.engine, mirror: &m, range, material, review, model: &model, cancel: cancel.clone(), tell: &|t| me.tell_turn(&key, t) }, &before, t2).await)
+            };
+            let done = tokio::select! { d = work => d, _ = cancel.cancelled() => Ok(Turn { state: State::Stopped, ..t.clone() }) };
+            let done = done.unwrap_or_else(|e| Turn { state: State::Failed, error: e.to_string(), ..t });
+            me.end(&id);
+            spend::add("question", &key.0, done.cost);
+            me.tell_turn(&key, &done);
+        });
+        Ok(())
+    }
+    pub fn forget_talk(&self, repo: &str, number: u64) -> anyhow::Result<()> {
+        ensure!(!self.talk_about(repo, number).turns.iter().any(|t| t.state == State::Running), "The last question is still being answered.");
+        self.talks.lock().unwrap().remove(&(repo.to_string(), number));
+        store::drop_talk(repo, number);
+        Ok(())
+    }
+
     // ---- issues
 
     pub fn start_triage(self: &Arc<Self>, slug: &Slug, number: u64) -> anyhow::Result<()> {
-        let model = self.model(&self.choices().review_model)?;
+        let model = self.start(&self.choices().review_model)?;
         let key = (slug.to_string(), number);
         if self.triages.lock().unwrap().get(&key).is_some_and(|t| t.state == State::Running) {
             return Ok(());
@@ -413,6 +633,7 @@ impl Patrol {
             let id = t.id.clone();
             let done = me.triage(&slug, t, cancel).await;
             me.end(&id);
+            spend::add("issue", &done.repo, done.usage.cost);
             let _ = store::save_triage(&done);
         });
         Ok(())
@@ -432,7 +653,7 @@ impl Patrol {
                 (t.title, t.seen, t.step) = (page.issue.title.clone(), page.issue.updated.clone(), "Reading the issue".into());
                 self.tell_triage(&t);
                 let others = self.issues.lock().unwrap().get(&slug.to_string()).cloned().unwrap_or_default();
-                triage::run(triage::Job { engine: &self.engine, mirror: &Mirror::at(slug), page: &page, labels: &repo.labels, others: &others, branch: &repo.branch, pictures, cancel, tell: &|t| self.tell_triage(t) }, t).await
+                triage::run(triage::Job { engine: &self.engine, mirror: &Mirror::at(slug), page: &page, labels: &repo.labels, others: &others, branch: &repo.branch, pictures, house: self.house(&slug.to_string()), cancel, tell: &|t| self.tell_triage(t) }, t).await
             }
             Err(e) => {
                 (t.state, t.error) = if cancel.is_cancelled() { (State::Stopped, String::new()) } else { (State::Failed, e.to_string()) };
@@ -449,7 +670,7 @@ impl Patrol {
     pub async fn claim(self: &Arc<Self>, slug: &Slug, c: Claim) -> anyhow::Result<Vec<Work>> {
         ensure!(!c.numbers.is_empty(), "Choose an issue first.");
         ensure!(c.numbers.len() <= 20, "Claim at most 20 issues at once.");
-        let model = self.model(&self.choices().work_model)?;
+        let model = self.start(&self.choices().work_model)?;
         let repo = self.repo(slug).await?;
         let mut out = vec![];
         for n in &c.numbers {
@@ -517,7 +738,7 @@ impl Patrol {
             (w.dir, w.branch, w.from, w.session, w.notes) = (dir.to_string_lossy().into(), branch, from.clone(), live.id.clone(), notes);
         })?;
         let rules = rules::read(&m, &from, &[]).await?;
-        Ok(work::task(&w, page, t.filter(|t| t.state == State::Done), &rules, &c.note))
+        Ok(work::task(&w, page, t.filter(|t| t.state == State::Done), &rules, &self.house(&w.repo).instructions, &c.note))
     }
 
     /// Lets the agent work, commits what it did, and has it reviewed. Goes around again when the reviewers confirm a blocker.
@@ -538,13 +759,16 @@ impl Patrol {
                 continue;
             }
             let m = Mirror { slug: slug.clone(), dir: PathBuf::from(&w.dir) };
-            let range = Range { onto: w.from.clone(), base: w.from.clone(), head: m.commit("HEAD").await? };
+            let range = work_range(&w, &m).await?;
             let files = m.diff(&range).await?;
             let w = self.change_work(id, |w| {
                 (w.files, w.added, w.removed) = (files.iter().map(|f| f.path.clone()).collect(), files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
                 w.head.clone_from(&range.head);
-                w.review.clear();
-                w.stage = if files.is_empty() { Stage::Nothing } else if self.choices().self_review { Stage::Checking } else { Stage::Ready };
+                if !w.review.is_empty() {
+                    w.review_before = std::mem::take(&mut w.review);
+                }
+                // On an open pull request, an answer without a new commit is a result too.
+                w.stage = if w.pr_number > 0 && w.pushed == w.head { Stage::Ready } else if files.is_empty() { Stage::Nothing } else if self.choices().self_review { Stage::Checking } else { Stage::Ready };
             })?;
             if w.stage != Stage::Checking {
                 return Ok(());
@@ -593,6 +817,7 @@ impl Patrol {
         }
         let _ = self.engine.clear_jobs(&w.session);
         let (entries, cost) = live.peek(|s| (s.entries.clone(), s.meta.total.cost));
+        spend::add("agent", &w.repo, cost - w.cost);
         self.change_work(&w.id, |w| {
             w.read_log(&entries);
             w.cost = cost;
@@ -609,6 +834,11 @@ impl Patrol {
         let model = self.model(&self.choices().review_model)?;
         let mut r = Review::new(&w.repo, 0, &w.title, &model);
         r.work.clone_from(&w.id);
+        let old = self.review(&w.review_before).filter(|o| o.state == State::Done && o.head != range.head);
+        if let Some(o) = old {
+            let since = Self::compare(m, &range, &o.head, o.started).await;
+            r.follow(&o, since);
+        }
         self.tell_review(&r);
         self.change_work(&w.id, |x| x.review.clone_from(&r.id))?;
         let page = gh::issue_page(&Slug::parse(&w.repo)?, w.issue).await?;
@@ -620,15 +850,15 @@ impl Patrol {
             said: vec![],
             closes: vec![gh::Linked { number: w.issue, title: page.issue.title, text: page.text }],
             failing: vec![],
+            passed: vec![],
             pictures: vec![],
+            house: self.house(&w.repo),
             wish: format!("An AI agent wrote this. Its report may claim more than is true. These commands really ran:\n{}", w.ran.iter().rev().take(25).rev().map(|r| format!("- {} ({})", ghost_core::util::clip(r.command.lines().next().unwrap_or(""), 160), if r.ok { "worked" } else { "failed" })).collect::<Vec<_>>().join("\n")),
         };
         let done = review::run(review::Job { engine: &self.engine, mirror: m, range, material, cancel: cancel.clone(), tell: &|r| self.tell_review(r) }, r).await;
         let old: Vec<String> = self.reviews.lock().unwrap().values().filter(|x| x.work == w.id && x.id != done.id).map(|x| x.id.clone()).collect();
-        for g in old {
-            self.reviews.lock().unwrap().remove(&g);
-            store::drop_review(&g);
-        }
+        old.iter().for_each(|g| self.drop_review(g));
+        spend::add("review", &done.repo, done.usage.cost);
         store::save_review(&done)?;
         Ok(done)
     }
@@ -636,14 +866,16 @@ impl Patrol {
     /// Sends the agent back to work with a note, or lets it go on after it was stopped.
     pub fn send_back(self: &Arc<Self>, id: &str, note: &str) -> anyhow::Result<()> {
         let w = self.work(id)?;
-        ensure!(w.stage != Stage::Opened, "The pull request is open already.");
+        if w.pr_number > 0 && w.stage != Stage::Working {
+            return self.go_on(id, GoOn { note: note.into(), ..Default::default() });
+        }
         if w.stage == Stage::Working {
             // It reads the note before its next step.
             return self.engine.send(&w.session, note.into(), vec![]);
         }
         ensure!(!w.busy(), "This work is still being checked. Wait until that is done.");
         ensure!(!w.session.is_empty() && PathBuf::from(&w.dir).is_dir(), "This work never got its copy of the repository. Throw it away and claim the issue again.");
-        self.model(&w.model)?;
+        self.start(&w.model)?;
         let cancel = self.begin(id);
         let message = if note.trim().is_empty() { "Go on where you stopped. Look at the state of the files first. At the end, write your whole report again.".into() } else { format!("The maintainer looked at your work and says:\n\n{}\n\nChange what is needed, run the checks again, and write your whole report again for the change as it is then.", note.trim()) };
         let (me, id, slug) = (self.clone(), id.to_string(), Slug::parse(&w.repo)?);
@@ -659,11 +891,102 @@ impl Patrol {
         Ok(())
     }
 
-    pub async fn work_diff(&self, id: &str) -> anyhow::Result<Arc<Vec<File>>> {
+    /// Lets the agent of an open pull request take care of what was said there, of failed checks and of conflicts.
+    pub fn go_on(self: &Arc<Self>, id: &str, g: GoOn) -> anyhow::Result<()> {
+        let w = self.work(id)?;
+        ensure!(w.pr_number > 0, "There is no pull request yet.");
+        ensure!(!w.is_over(), "The pull request is {} already.", w.over);
+        ensure!(!w.busy(), "The agent is still at work.");
+        ensure!(!g.note.trim().is_empty() || !g.comments.is_empty() || g.checks || g.conflicts || w.stage != Stage::Opened, "Choose what the agent should do.");
+        self.start(&w.model)?;
+        let cancel = self.begin(id);
+        let (me, id, slug) = (self.clone(), id.to_string(), Slug::parse(&w.repo)?);
+        self.change_work(&id, |w| (w.stage, w.rounds, w.error) = (Stage::Queued, 0, String::new()))?;
+        tokio::spawn(async move {
+            let seat = tokio::select! { s = me.agent_seats.clone().acquire_owned() => s.ok(), _ = cancel.cancelled() => None };
+            let done = async {
+                ensure!(seat.is_some(), "Stopped.");
+                let first = me.catch_up(&slug, &id, g).await?;
+                me.drive(&slug, &id, first, &cancel).await
+            };
+            me.close_work(&id, done.await, &cancel);
+        });
+        Ok(())
+    }
+
+    /// Brings the copy to where the pull request is on GitHub, and writes down what there is to do.
+    async fn catch_up(&self, slug: &Slug, id: &str, g: GoOn) -> anyhow::Result<String> {
+        let w = self.change_work(id, |w| w.stage = Stage::Preparing)?;
+        let page = gh::pull_page(slug, w.pr_number).await?;
+        ensure!(page.pull.state == "open", "The pull request is {} already.", page.pull.state);
+        let (m, dir) = (Mirror::at(slug), PathBuf::from(&w.dir));
+        let there = m.pull(w.pr_number, &w.base).await?.head;
+        if !dir.is_dir() {
+            m.copy_again(&dir, &w.branch, &there).await?;
+        } else {
+            if commit(&w).await.is_err() {
+                // A merge that was never finished begins again below.
+                git(&dir, &["merge", "--abort"]).await?;
+            }
+            let copy = Mirror { slug: slug.clone(), dir: dir.clone() };
+            let here = copy.commit("HEAD").await?;
+            if here != there && !copy.is_before(&there, &here).await {
+                // Somebody else has pushed to the branch.
+                if let Err(e) = git(&dir, &["merge", "--no-edit", "-q", &there]).await {
+                    let _ = git(&dir, &["merge", "--abort"]).await;
+                    bail!("Somebody else has changed the same places on this branch, and the agent's own commits don't fit any more. {e}");
+                }
+            }
+        }
+        let conflicts = if g.conflicts { Some(begin_merge(&m, &dir, &w.base).await?) } else { None };
+        let mut e = Echo { note: g.note, conflicts, said: page.said.into_iter().filter(|s| g.comments.contains(&s.url)).collect(), failed: vec![] };
+        if g.checks {
+            for c in page.checks.iter().filter(|c| c.state == "bad").take(4) {
+                e.failed.push((c.name.clone(), gh::failure(slug, c).await));
+            }
+        }
+        let w = self.change_work(id, |w| w.pushed = there)?;
+        Ok(work::again(&w, &e))
+    }
+
+    /// Pushes the agent's new commits to its pull request, and posts its answer if there is one.
+    pub async fn push_more(&self, id: &str, answer: &str) -> anyhow::Result<Work> {
+        let w = self.work(id)?;
+        ensure!(w.pr_number > 0 && !w.busy(), "There is nothing to push now.");
+        let (slug, m) = (Slug::parse(&w.repo)?, Mirror { slug: Slug::parse(&w.repo)?, dir: PathBuf::from(&w.dir) });
+        let head = m.commit("HEAD").await?;
+        if head != w.pushed {
+            let to = if w.head_repo.is_empty() { &w.repo } else { &w.head_repo };
+            post::push(&m.dir, to, &w.branch).await?;
+        }
+        let w = self.change_work(id, |w| {
+            (w.pushed, w.stage) = (head.clone(), Stage::Opened);
+            w.pr_news.clear();
+            w.error.clear();
+        })?;
+        if !answer.trim().is_empty() {
+            post::comment(&slug, w.pr_number, &self.signed(answer)).await.map_err(|e| anyhow!("The commits are on GitHub, but the answer couldn't be posted. {e}"))?;
+        }
+        self.nudge.notify_one();
+        Ok(w)
+    }
+
+    /// The change an agent has made. `new` leaves out what is on GitHub already.
+    pub async fn work_diff(&self, id: &str, new: bool) -> anyhow::Result<Vec<File>> {
         let w = self.work(id)?;
         ensure!(!w.dir.is_empty(), "There is nothing to see yet.");
-        let m = Mirror { slug: Slug::parse(&w.repo)?, dir: PathBuf::from(&w.dir) };
-        Ok(Arc::new(m.diff(&Range { onto: w.from.clone(), base: w.from.clone(), head: m.commit("HEAD").await? }).await?))
+        let slug = Slug::parse(&w.repo)?;
+        if !PathBuf::from(&w.dir).is_dir() {
+            // The copy was cleaned up, and the pull request has the same commits.
+            ensure!(w.pr_number > 0, "The agent's copy isn't there any more.");
+            let m = Mirror::at(&slug);
+            return m.diff(&m.pull(w.pr_number, &w.base).await?).await;
+        }
+        let m = Mirror { slug, dir: PathBuf::from(&w.dir) };
+        if new && !w.pushed.is_empty() {
+            return m.diff(&Range { onto: w.pushed.clone(), base: w.pushed.clone(), head: m.commit("HEAD").await? }).await;
+        }
+        m.diff(&work_range(&w, &m).await?).await
     }
 
     pub async fn open_pull(&self, id: &str, title: &str, body: &str, draft: bool) -> anyhow::Result<Work> {
@@ -675,8 +998,11 @@ impl Patrol {
         let repo = self.repo(&slug).await?;
         let body = self.signed(body);
         let offer = post::Offer { dir: &PathBuf::from(&w.dir), branch: &w.branch, base: &w.base, title, body: &body, draft, fork_of: (!repo.can_push()).then_some(repo.viewer.as_str()) };
-        let (number, url) = post::offer(&slug, offer).await?;
+        let head = Mirror { slug: slug.clone(), dir: PathBuf::from(&w.dir) }.commit("HEAD").await?;
+        let (number, url, to) = post::offer(&slug, offer).await?;
+        self.nudge.notify_one();
         self.change_work(id, |w| {
+            (w.head_repo, w.pushed) = (to, head);
             (w.pr_title, w.pr_number, w.pr_url, w.stage) = (title.trim().into(), number, url, Stage::Opened);
             w.error.clear();
         })
@@ -695,22 +1021,246 @@ impl Patrol {
         if !w.session.is_empty() {
             let _ = self.engine.clear_jobs(&w.session);
         }
-        if !w.dir.is_empty() {
-            Mirror::at(&Slug::parse(&w.repo)?).drop_copy(&PathBuf::from(&w.dir), &w.branch).await?;
-        }
+        self.drop_copy(&w).await?;
         if !w.session.is_empty() {
             let _ = self.engine.delete(&w.session, false).await;
         }
         let _ = std::fs::remove_dir_all(w.folder());
         let gone: Vec<String> = self.reviews.lock().unwrap().values().filter(|r| r.work == id).map(|r| r.id.clone()).collect();
-        for g in gone {
-            self.reviews.lock().unwrap().remove(&g);
-            store::drop_review(&g);
-        }
+        gone.iter().for_each(|g| self.drop_review(g));
         self.works.lock().unwrap().remove(id);
         store::drop_work(id);
         (self.sink)(News::WorkGone { id: id.into() });
         Ok(())
+    }
+
+    /// Deletes the working copy, and the snapshots that were made of it.
+    async fn drop_copy(&self, w: &Work) -> anyhow::Result<()> {
+        if w.dir.is_empty() {
+            return Ok(());
+        }
+        let dir = PathBuf::from(&w.dir);
+        Mirror::at(&Slug::parse(&w.repo)?).drop_copy(&dir, &w.branch).await?;
+        let _ = std::fs::remove_dir_all(w.folder());
+        let _ = std::fs::remove_dir_all(ghost_core::checkpoint::folder(&dir));
+        Ok(())
+    }
+
+    // ---- keeping up
+
+    /// Looks at GitHub every few minutes, cleans up twice a day, and asks for a new version once a day. Runs as long as the app does.
+    pub async fn keep_watch(self: Arc<Self>) {
+        let (mut cleaned, mut asked) = (None::<Instant>, None::<Instant>);
+        let due = |last: Option<Instant>, hours: u64| last.is_none_or(|t| t.elapsed() > Duration::from_secs(hours * 3600));
+        loop {
+            self.look().await;
+            if due(cleaned, 12) {
+                cleaned = Some(Instant::now());
+                self.tidy(false).await;
+            }
+            let c = self.choices();
+            if c.updates && due(asked, 24) {
+                asked = Some(Instant::now());
+                self.look_for_update().await;
+            }
+            let pause = std::env::var("PULLPATROL_WATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(if c.watch == 0 { 12 * 3600 } else { c.watch as u64 * 60 });
+            tokio::select! { _ = tokio::time::sleep(Duration::from_secs(pause)) => {}, _ = self.nudge.notified() => {} }
+        }
+    }
+    /// Looks at once instead of at the next turn.
+    pub fn look_soon(&self) {
+        self.nudge.notify_one();
+    }
+
+    async fn look(self: &Arc<Self>) {
+        let _hold = self.looking.lock().await;
+        let slugs: Vec<Slug> = self.book().repos.iter().filter_map(|r| Slug::parse(&r.name).ok()).collect();
+        if slugs.is_empty() {
+            return;
+        }
+        let (mut all, mut trouble) = (vec![], String::new());
+        for some in slugs.chunks(4) {
+            match gh::overview(some).await {
+                Ok(n) => all.extend(n),
+                Err(e) => trouble = e.to_string(),
+            }
+        }
+        let changed = {
+            let mut now = self.now.lock().unwrap();
+            let mut changed = vec![];
+            for n in all {
+                let same = |o: &gh::Now| json!(o) == json!(n);
+                match now.iter_mut().find(|o| o.name == n.name) {
+                    Some(o) if same(o) => {}
+                    Some(o) => { changed.push(n.name.clone()); *o = n }
+                    None => { changed.push(n.name.clone()); now.push(n) }
+                }
+            }
+            changed
+        };
+        self.follow_works().await;
+        (self.sink)(News::Looked { at: now_ms(), trouble, changed });
+        self.review_new();
+    }
+
+    /// What has become of the pull requests that agents wrote.
+    async fn follow_works(&self) {
+        for w in self.works().into_iter().filter(|w| w.pr_number > 0 && !w.is_over() && !w.busy()) {
+            let open = self.now.lock().unwrap().iter().find(|n| n.name == w.repo).and_then(|n| n.pulls.iter().find(|p| p.number == w.pr_number).cloned());
+            let p = match open {
+                Some(p) => p,
+                // Not among the newest open ones, so it is asked for alone.
+                None => match (Slug::parse(&w.repo), w.pr_number) { (Ok(s), n) => match gh::pull_page(&s, n).await { Ok(p) => p.pull, Err(_) => continue }, _ => continue },
+            };
+            if p.state == "open" {
+                let news = if w.stage != Stage::Opened { "" } else if p.decision == "changes" { "Changes are asked for" } else if p.checks == "bad" { "Its checks fail" } else if p.conflicts { "It conflicts with its base branch" } else if p.decision == "approved" { "Approved" } else { "" };
+                if news != w.pr_news {
+                    let _ = self.change_work(&w.id, |w| w.pr_news = news.into());
+                }
+                continue;
+            }
+            let _ = self.finish_work(&w, &p.state).await;
+        }
+    }
+
+    /// The pull request is merged or closed. The copy goes, unless somebody has left something in it that GitHub doesn't have.
+    async fn finish_work(&self, w: &Work, how: &str) -> anyhow::Result<()> {
+        let dir = PathBuf::from(&w.dir);
+        let mut notes = w.notes.clone();
+        if dir.is_dir() {
+            let m = Mirror { slug: Slug::parse(&w.repo)?, dir: dir.clone() };
+            let pushed = if w.pushed.is_empty() { &w.head } else { &w.pushed };
+            let clean = git(&dir, &["status", "--porcelain"]).await?.trim().is_empty() && m.commit("HEAD").await? == *pushed;
+            if clean {
+                self.drop_copy(w).await?;
+            } else {
+                notes.push("There are changes in the agent's copy that were never pushed, so it stays until you throw it away.".into());
+            }
+        }
+        self.change_work(&w.id, |w| {
+            (w.stage, w.over, w.over_at, w.notes) = (Stage::Opened, how.into(), now_ms(), notes);
+            w.pr_news.clear();
+            w.error.clear();
+        })?;
+        Ok(())
+    }
+
+    /// Starts reviews of new pull requests where the user has switched that on. Each one once, and a few at a time.
+    fn review_new(self: &Arc<Self>) {
+        let own = self.book().own;
+        if !own.values().any(|o| o.auto) || self.start(&self.choices().review_model).is_err() {
+            return;
+        }
+        let now = self.now.lock().unwrap().clone();
+        let new = now.iter().filter_map(|n| own.get(&n.name).filter(|o| o.auto).map(|o| (n, o.since))).flat_map(|(n, since)| n.pulls.iter().filter(move |p| !p.draft && watch::ms(&p.created) > since).map(move |p| (n, p)));
+        for (n, p) in new.filter(|(n, p)| self.review_of(&n.name, p.number).is_none()).take(3) {
+            if let Ok(s) = Slug::parse(&n.name) {
+                let _ = self.start_review(&s, p.number, &p.title, "");
+            }
+        }
+    }
+
+    pub fn inbox(&self) -> Vec<Need> {
+        let (now, reviews, works, book) = (self.now.lock().unwrap().clone(), self.reviews.lock().unwrap().values().cloned().collect::<Vec<_>>(), self.works(), self.book());
+        let me = book.repos.first().map(|r| r.viewer.clone()).unwrap_or_default();
+        let asks: Vec<String> = works.iter().filter(|w| w.busy() && self.engine.snapshot(&w.session).is_ok_and(|s| s["asks"].as_array().is_some_and(|a| !a.is_empty()))).map(|w| w.id.clone()).collect();
+        watch::needs(&now, &reviews, &works, &me, &asks, &book.aside)
+    }
+    /// Puts something out of the inbox until it changes.
+    pub fn put_aside(&self, keys: &[String]) -> anyhow::Result<()> {
+        let all = self.inbox();
+        let mut b = self.book.lock().unwrap();
+        for n in all.iter().filter(|n| keys.contains(&n.key())) {
+            b.aside.insert(n.key(), n.stamp());
+        }
+        b.save()
+    }
+
+    async fn look_for_update(&self) {
+        let Ok(v) = gh::rest("GET", "repos/Gh0st2222/PullPatrol/releases/latest", None).await else { return };
+        let (version, url) = (gh::s(&v["tag_name"]), gh::s(&v["html_url"]));
+        if watch::newer(&version, env!("CARGO_PKG_VERSION")) {
+            (self.sink)(News::Update { version: version.trim_start_matches('v').into(), url });
+        }
+    }
+
+    // ---- space on the drive
+
+    pub async fn storage(&self) -> Use {
+        let names: Vec<(String, String)> = self.works().iter().map(|w| (w.id.clone(), format!("{} (#{} in {})", w.title, w.issue, w.repo))).collect();
+        tokio::task::spawn_blocking(move || storage::measure(&names)).await.unwrap_or_default()
+    }
+
+    /// Deletes what nobody needs any more. `now` also takes what would otherwise stay a while, and returns how many bytes went.
+    pub async fn tidy(&self, now: bool) -> u64 {
+        let _hold = self.cleaning.lock().await;
+        let before = if now { self.storage().await.total } else { 0 };
+        let day = 86_400_000;
+        let _ = tokio::task::spawn_blocking(|| storage::sweep(store::has_work)).await;
+        if now {
+            self.follow_works().await;
+        }
+        for w in self.works().into_iter().filter(|w| !w.busy()) {
+            if w.is_over() && w.over_at < now_ms() - 30 * day && !PathBuf::from(&w.dir).is_dir() {
+                let _ = self.discard(&w.id).await;
+            } else if !w.dir.is_empty() && PathBuf::from(&w.dir).is_dir() && (now || w.updated < now_ms() - day) {
+                let _ = storage::drop_builds(&PathBuf::from(&w.dir)).await;
+            }
+        }
+        // Opinions about things that were decided long ago.
+        let old = now_ms() - 180 * day;
+        let gone: Vec<String> = self.reviews.lock().unwrap().values().filter(|r| r.work.is_empty() && r.state != State::Running && r.started < old).map(|r| r.id.clone()).collect();
+        gone.iter().for_each(|g| self.drop_review(g));
+        self.triages.lock().unwrap().retain(|k, t| { let gone = t.state != State::Running && t.started < old; if gone { store::drop_triage(&k.0, k.1) } !gone });
+        self.talks.lock().unwrap().retain(|k, t| { let gone = t.turns.last().is_none_or(|t| t.state != State::Running && t.at < old); if gone { store::drop_talk(&k.0, k.1) } !gone });
+        // Rules from a time when each agent's folder had its own.
+        let repos: Vec<String> = self.book().repos.iter().map(|r| r.name.clone()).collect();
+        let _ = self.engine.update_settings(|s| s.allowed_commands.retain(|k, _| k == "*" || !k.contains([':', '\\'])));
+
+        let used: Vec<String> = self.works().iter().filter(|w| PathBuf::from(&w.dir).is_dir()).map(|w| w.repo.to_lowercase()).collect();
+        for (name, _) in storage::clones() {
+            let Ok(slug) = Slug::parse(&name) else { continue };
+            let m = Mirror::at(&slug);
+            if !repos.iter().any(|r| r.eq_ignore_ascii_case(&name)) && !used.contains(&name.to_lowercase()) {
+                let idle = Mirror::last_used(&m.dir).and_then(|t| t.elapsed().ok()).is_none_or(|a| a > Duration::from_secs(7 * 86_400));
+                if now || idle {
+                    let _ = m.delete().await;
+                }
+            } else {
+                m.tidy().await;
+            }
+        }
+        self.engine.clean_undo().await;
+        let _ = tokio::task::spawn_blocking(media::tidy).await;
+        self.make_room(&used).await;
+        if now { before.saturating_sub(self.storage().await.total) } else { 0 }
+    }
+
+    /// Keeps to the limit the user has set. Clones go first, the one that wasn't used for the longest time before the others, since they can be fetched again.
+    async fn make_room(&self, used: &[String]) {
+        let limit = self.choices().space as u64 * 1_000_000_000;
+        if limit == 0 {
+            return;
+        }
+        let mut total = self.storage().await.total;
+        let mut clones: Vec<_> = storage::clones().into_iter().filter(|(n, _)| !used.contains(&n.to_lowercase())).map(|(n, p)| (Mirror::last_used(&p), n, p)).collect();
+        clones.sort();
+        // The newest one stays in any case. It would only be fetched again.
+        clones.pop();
+        for (_, n, p) in clones {
+            if total <= limit {
+                return;
+            }
+            let size = storage::size(&p);
+            if let Ok(s) = Slug::parse(&n) {
+                if Mirror::at(&s).delete().await.is_ok() {
+                    total = total.saturating_sub(size);
+                }
+            }
+        }
+        if total > limit {
+            let _ = tokio::task::spawn_blocking(|| media::trim(100_000_000)).await;
+        }
     }
 
     // ---- sending to GitHub
@@ -744,14 +1294,26 @@ impl Patrol {
             self.note_sent(slug, number, "declined", &url);
             return Ok(url);
         }
-        let files = if r.remarks.is_empty() { Default::default() } else { self.cached(&format!("{slug}#{number}@{}", r.head)).ok_or_else(|| anyhow!("Reload the pull request and try again."))? };
-        let url = post::review(slug, number, &r.head, r.choice, &body, &r.remarks, &files).await?;
+        let files = if r.remarks.is_empty() { Arc::new(Change { base: String::new(), files: vec![] }) } else { self.cached(&format!("{slug}#{number}@{}", r.head)).ok_or_else(|| anyhow!("Reload the pull request and try again."))? };
+        let url = post::review(slug, number, &r.head, r.choice, &body, &r.remarks, &files.files).await?;
         self.note_sent(slug, number, match r.choice { Choice::Approve => "approved", Choice::RequestChanges => "changes", _ => "commented" }, &url);
         Ok(url)
     }
-    pub async fn merge(&self, slug: &Slug, number: u64, head: &str, how: &str) -> anyhow::Result<()> {
+    /// Returns what went wrong after the merge, if anything did. `branch` is deleted when it isn't empty.
+    pub async fn merge(&self, slug: &Slug, number: u64, head: &str, how: &str, branch: &str) -> anyhow::Result<String> {
+        let repo = self.repo(slug).await?;
+        ensure!(branch != repo.branch, "The main branch is never deleted.");
         post::merge(slug, number, head, how).await?;
         self.note_sent(slug, number, "merged", "");
+        self.nudge.notify_one();
+        if branch.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(post::drop_branch(slug, branch).await.err().map(|e| format!("The branch {branch} couldn't be deleted. {e}")).unwrap_or_default())
+    }
+    pub async fn reopen(&self, slug: &Slug, number: u64) -> anyhow::Result<()> {
+        post::reopen(slug, number).await?;
+        self.note_sent(slug, number, "reopened", "");
         Ok(())
     }
     pub async fn comment(&self, slug: &Slug, number: u64, body: &str) -> anyhow::Result<String> {
@@ -783,14 +1345,43 @@ impl Patrol {
     }
 }
 
+/// What a work changes. Once its pull request is open it can take in the base branch, and that isn't part of the change.
+async fn work_range(w: &Work, m: &Mirror) -> anyhow::Result<Range> {
+    let head = m.commit("HEAD").await?;
+    if w.pr_number > 0 {
+        if let Ok(r) = m.range(&format!("refs/remotes/origin/{}", w.base), &head).await {
+            return Ok(r);
+        }
+    }
+    Ok(Range { onto: w.from.clone(), base: w.from.clone(), head })
+}
+
+/// Merges the base branch into the copy without committing, and returns the files that conflict.
+async fn begin_merge(m: &Mirror, dir: &Path, base: &str) -> anyhow::Result<Vec<String>> {
+    // The name also stands behind the marks of a conflict, so it is the short one.
+    let onto = format!("origin/{base}");
+    m.fill(&[&m.commit(&onto).await?]).await?;
+    if let Err(e) = git(dir, &["merge", "--no-commit", "--no-ff", "-q", &onto]).await {
+        ensure!(git(dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).await.is_ok(), "The branch {base} couldn't be merged. {e}");
+    }
+    let files = git(dir, &["diff", "--name-only", "--diff-filter=U", "-z"]).await?;
+    Ok(files.split('\0').filter(|f| !f.is_empty()).map(String::from).collect())
+}
+
 /// Commits what the agent changed. Nothing to commit is fine.
 async fn commit(w: &Work) -> anyhow::Result<()> {
     let dir = PathBuf::from(&w.dir);
     git(&dir, &["add", "-A"]).await?;
-    if git(&dir, &["status", "--porcelain"]).await?.trim().is_empty() {
+    let merging = git(&dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).await.is_ok();
+    if !merging && git(&dir, &["status", "--porcelain"]).await?.trim().is_empty() {
         return Ok(());
     }
-    let title = if w.pr_title.is_empty() { format!("Work on issue {}", w.issue) } else { w.pr_title.clone() };
+    if merging {
+        let found = crate::proc::run("git", Some(&dir), &["diff", "--cached", "--check"], None, crate::proc::QUICK).await?;
+        let marks: Vec<String> = String::from_utf8_lossy(&found.out).lines().filter(|l| l.contains("conflict marker")).take(10).map(String::from).collect();
+        ensure!(marks.is_empty(), "There are still marks of a conflict in the files:\n{}", marks.join("\n"));
+    }
+    let title = if w.pr_number > 0 && !w.more_title.is_empty() { w.more_title.clone() } else if w.pr_title.is_empty() { format!("Work on issue {}", w.issue) } else { w.pr_title.clone() };
     let r = crate::proc::run("git", Some(&dir), &["commit", "-q", "-m", &title], None, crate::proc::LONG).await?;
     if !r.ok && (r.err.contains("tell me who you are") || r.err.contains("empty ident")) {
         bail!("Git doesn't know who you are yet. Run these once in a terminal, with your own details: git config --global user.name \"Your Name\" and git config --global user.email \"you@example.com\".");

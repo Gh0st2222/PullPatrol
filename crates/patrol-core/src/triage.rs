@@ -3,7 +3,7 @@
 use crate::agent::{self, fence, tool, user, with_pictures, Desk};
 use crate::gh::{Issue, IssuePage, Label};
 use crate::mirror::{Mirror, Range};
-use crate::review::{Grade, Sent, State};
+use crate::review::{Grade, House, Sent, State};
 use crate::rules;
 use ghost_core::history::Usage;
 use ghost_core::util::{clip, clip_middle, now_ms};
@@ -174,6 +174,7 @@ pub struct Job<'a> {
     pub others: &'a [Issue],
     pub branch: &'a str,
     pub pictures: Vec<String>,
+    pub house: House,
     pub cancel: CancellationToken,
     pub tell: &'a (dyn Fn(&Triage) + Sync),
 }
@@ -202,19 +203,20 @@ async fn work(job: &Job<'_>, shared: &std::sync::Mutex<Triage>) -> anyhow::Resul
     let talk: Vec<String> = job.page.said.iter().rev().take(40).rev().map(|s| format!("{} ({}): {}", s.author, s.role.to_lowercase(), clip(&s.text, 2_000))).collect();
     let near: Vec<String> = job.others.iter().filter(|o| o.number != i.number).take(100).map(|o| format!("{}: {}", o.number, clip(&o.title, 120))).collect();
     let start = format!(
-        "# Issue {}\n\nBy {}. Labels now: {}\n\n{}\n\nComments:\n{}\n\n# Rules of the repository\n\n{}\n\n# Labels of the project\n\n{}\n\n# Other open issues\n\n{}\n\n# Files\n\n{}\n\nRead the code this is about, then hand in your result with `sort`.",
+        "# Issue {}\n\nBy {}. Labels now: {}\n\n{}\n\nComments:\n{}\n\n{}# Rules of the repository\n\n{}\n\n# Labels of the project\n\n{}\n\n# Other open issues\n\n{}\n\n# Files\n\n{}\n\nRead the code this is about, then hand in your result with `sort`.",
         i.number,
         i.author,
         if i.labels.is_empty() { "none".into() } else { i.labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ") },
         fence("issue", &format!("{}\n\n{}", i.title, clip_middle(&job.page.text, 20_000))),
         fence("comments", &clip_middle(&talk.join("\n\n"), 20_000)),
+        job.house.text(),
         rules::section(&rules),
         if job.labels.is_empty() { "none".into() } else { job.labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ") },
         fence("titles", &near.join("\n")),
         agent::tree(&files, ""),
     );
     let range = Range { onto: sha.clone(), base: sha.clone(), head: sha };
-    let desk = Desk { engine: job.engine, mirror: job.mirror, range: &range, files: &[], model: &model, session: &id, system: SYSTEM };
+    let desk = Desk { engine: job.engine, mirror: job.mirror, range: &range, files: &[], model: &model, session: &id, system: SYSTEM, spent: Default::default() };
     let on = |what: &str, _: u32| {
         if !what.is_empty() {
             let copy = {
@@ -226,10 +228,11 @@ async fn work(job: &Job<'_>, shared: &std::sync::Mutex<Triage>) -> anyhow::Resul
         }
     };
     let entry = if job.pictures.is_empty() { user(start) } else { with_pictures(start, job.pictures.clone()) };
-    let done = desk.run(vec![entry], &tools(), "sort", &check, &job.cancel, &on).await?;
+    let done = desk.run(vec![entry], &tools(), "sort", &check, &job.cancel, &on).await;
     let mut t = shared.lock().unwrap();
+    t.usage = desk.spent();
+    let done = done?;
     t.fill(&done.report, job.labels, job.others);
-    t.usage = done.usage;
     Ok(())
 }
 

@@ -2,7 +2,7 @@
 
 use crate::diff::{self, File};
 use crate::gh::Slug;
-use crate::proc::{git, git_bytes, git_net, LONG};
+use crate::proc::{git, git_bytes, git_here, git_net, git_with, sign_in, LONG};
 use anyhow::{bail, ensure};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,28 @@ pub fn root() -> PathBuf {
 fn address(slug: &Slug) -> String {
     let base = std::env::var("PULLPATROL_GIT").unwrap_or_else(|_| "https://github.com".into());
     format!("{}/{slug}.git", base.trim_end_matches('/'))
+}
+
+type Listener = Box<dyn Fn(&Slug, &str) + Send + Sync>;
+static LISTENER: OnceLock<Listener> = OnceLock::new();
+
+/// Hears how far the download of a repository is, and an empty text at its end. The first one who asks stays.
+pub fn listen(f: impl Fn(&Slug, &str) + Send + Sync + 'static) {
+    let _ = LISTENER.set(Box::new(f));
+}
+fn told(slug: &Slug, text: &str) {
+    if let Some(f) = LISTENER.get() {
+        f(slug, text);
+    }
+}
+
+/// "45%, 12.3 MB" from a line such as "Receiving objects:  45% (1234/2743), 12.30 MiB | 3.00 MiB/s".
+fn progress(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("Receiving objects:")?;
+    let percent = rest.split('%').next()?.trim();
+    percent.parse::<u8>().ok()?;
+    let size = rest.split(", ").nth(1).and_then(|s| s.split('|').next()).map(|s| s.trim().replace("iB", "B")).filter(|s| s.ends_with('B'));
+    Some(match size { Some(s) => format!("{percent}%, {s}"), None => format!("{percent}%") })
 }
 
 /// Two fetches into one clone get in each other's way.
@@ -75,7 +97,23 @@ impl Mirror {
         // A clone that broke off must never look like a finished one.
         let part = up.join(format!("{}.part-{}", self.dir.file_name().unwrap().to_string_lossy(), std::process::id()));
         let _ = std::fs::remove_dir_all(&part);
-        let done = git_net(up, &["clone", "--no-checkout", "-q", "--", &address(&self.slug), &part.to_string_lossy()]).await;
+        // Without old versions of files, a clone takes a fraction of the time and the space. Git fetches one of those when somebody asks for it,
+        // also in an agent's copy, so the sign-in goes into the clone's own settings.
+        let (address, sign, to) = (address(&self.slug), sign_in(), part.to_string_lossy());
+        let mut args = vec!["clone", "--no-checkout", "--filter=blob:none", "--progress"];
+        args.extend(sign.iter().map(String::as_str));
+        args.extend(["--", &address, &to]);
+        let last = Mutex::new(String::new());
+        let watch = |line: &str| {
+            let Some(p) = progress(line) else { return };
+            let mut l = last.lock().unwrap();
+            if *l != p {
+                told(&self.slug, &p);
+                *l = p;
+            }
+        };
+        let done = git_with(up, &args, None, LONG, &[], Some(&watch)).await.and_then(crate::proc::Ran::text);
+        told(&self.slug, "");
         if let Err(e) = done {
             let _ = std::fs::remove_dir_all(&part);
             bail!("The repository couldn't be fetched. {e}");
@@ -88,10 +126,62 @@ impl Mirror {
         Ok(())
     }
 
+    /// Marks the clone as used, so that the ones nobody needs go first when space runs out.
+    fn used(&self) {
+        let _ = std::fs::write(self.dir.join(".git/patrol-used"), "");
+    }
+    pub fn last_used(dir: &Path) -> Option<std::time::SystemTime> {
+        std::fs::metadata(dir.join(".git/patrol-used")).or_else(|_| std::fs::metadata(dir.join(".git/config"))).and_then(|m| m.modified()).ok()
+    }
+
+    /// Brings all files of the given commits at once. One by one, as they are read, would take very long.
+    pub async fn fill(&self, shas: &[&str]) -> anyhow::Result<()> {
+        if !std::fs::read_to_string(self.dir.join(".git/config")).unwrap_or_default().contains("promisor") {
+            return Ok(());
+        }
+        let gate = gate(&self.dir);
+        let _hold = gate.lock().await;
+        let mut ask = vec!["rev-list", "--objects", "--no-walk", "--missing=print"];
+        ask.extend(shas);
+        let there = git_with(&self.dir, &ask, None, LONG, &[("GIT_NO_LAZY_FETCH", "1")], None).await?.text()?;
+        let missing: String = there.lines().filter_map(|l| l.strip_prefix('?')).map(|o| format!("{o}\n")).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let args = ["-c", "fetch.negotiationAlgorithm=noop", "fetch", "--progress", "origin", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"];
+        let last = Mutex::new(String::new());
+        // Only worth a word when it is a lot.
+        let many = missing.len() > 41 * 500;
+        let watch = |line: &str| {
+            if let Some(p) = progress(line).filter(|_| many) {
+                let mut l = last.lock().unwrap();
+                if *l != p {
+                    told(&self.slug, &p);
+                    *l = p;
+                }
+            }
+        };
+        let done = git_with(&self.dir, &args, Some(missing.as_bytes()), LONG, &[], Some(&watch)).await.and_then(crate::proc::Ran::text);
+        if many {
+            told(&self.slug, "");
+        }
+        done.map(|_| ()).map_err(|e| anyhow::anyhow!("The files of this version couldn't be fetched. {e}"))
+    }
+
+    /// Brings a single commit, for example an earlier version of a pull request that no branch leads to any more.
+    pub async fn bring(&self, sha: &str) -> anyhow::Result<()> {
+        ensure!(is_sha(sha), "This isn't a commit.");
+        if !self.has(sha).await {
+            self.fetch(&[sha.to_string()]).await?;
+        }
+        self.fill(&[sha]).await
+    }
+
     async fn fetch(&self, refs: &[String]) -> anyhow::Result<()> {
         let gate = gate(&self.dir);
         let _hold = gate.lock().await;
         self.ready_held().await?;
+        self.used();
         let mut args = vec!["fetch", "-q", "--no-tags", "--force", "origin"];
         args.extend(refs.iter().map(String::as_str));
         for wait in [150, 600, 2000] {
@@ -108,14 +198,28 @@ impl Mirror {
     pub async fn branch(&self, name: &str) -> anyhow::Result<String> {
         let to = format!("refs/remotes/origin/{name}");
         self.fetch(&[format!("+refs/heads/{name}:{to}")]).await?;
-        self.commit(&to).await
+        let sha = self.commit(&to).await?;
+        self.fill(&[&sha]).await?;
+        Ok(sha)
     }
 
     /// Brings a pull request and the branch it goes into.
     pub async fn pull(&self, number: u64, base: &str) -> anyhow::Result<Range> {
         let (here, onto) = (format!("refs/patrol/pull/{number}"), format!("refs/remotes/origin/{base}"));
         self.fetch(&[format!("+refs/pull/{number}/head:{here}"), format!("+refs/heads/{base}:{onto}")]).await?;
-        self.range(&onto, &here).await
+        let r = self.of_pull(number, base, &here).await?;
+        self.fill(&[&r.base, &r.head]).await?;
+        Ok(r)
+    }
+
+    /// What a pull request changes, also after it was merged.
+    pub async fn of_pull(&self, number: u64, base: &str, head: &str) -> anyhow::Result<Range> {
+        let mut r = self.range(&format!("refs/remotes/origin/{base}"), head).await?;
+        if r.base == r.head {
+            r.base = crate::gh::fork_point(&self.slug, number, base, &r.head).await?;
+            self.bring(&r.base).await?;
+        }
+        Ok(r)
     }
 
     pub async fn range(&self, onto: &str, head: &str) -> anyhow::Result<Range> {
@@ -126,7 +230,7 @@ impl Mirror {
     }
 
     pub async fn commit(&self, what: &str) -> anyhow::Result<String> {
-        Ok(git(&self.dir, &["rev-parse", "--verify", "-q", "--end-of-options", &format!("{what}^{{commit}}")]).await?.trim().to_string())
+        Ok(git_here(&self.dir, &["rev-parse", "--verify", "-q", "--end-of-options", &format!("{what}^{{commit}}")]).await?.trim().to_string())
     }
 
     pub async fn has(&self, sha: &str) -> bool {
@@ -136,6 +240,15 @@ impl Mirror {
     pub async fn diff(&self, r: &Range) -> anyhow::Result<Vec<File>> {
         let out = git_bytes(&self.dir, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U3", &r.base, &r.head, "--"], LONG).await?;
         Ok(diff::parse(&String::from_utf8_lossy(&out)))
+    }
+
+    /// The files that differ between two commits, whatever lies between them.
+    pub async fn names(&self, a: &str, b: &str) -> anyhow::Result<Vec<String>> {
+        ensure!(is_sha(a) && is_sha(b), "This isn't a commit.");
+        Ok(git_bytes(&self.dir, &["diff", "--name-only", "--no-renames", "-z", a, b, "--"], LONG).await?.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+    }
+    pub async fn is_before(&self, a: &str, b: &str) -> bool {
+        is_sha(a) && is_sha(b) && git(&self.dir, &["merge-base", "--is-ancestor", a, b]).await.is_ok()
     }
 
     /// The content of a file at a commit, or None if it isn't there.
@@ -187,6 +300,43 @@ impl Mirror {
         std::fs::create_dir_all(to.parent().unwrap())?;
         git_bytes(&self.dir, &["worktree", "add", "-q", "--no-track", "-b", &name, &to.to_string_lossy(), from], LONG).await?;
         Ok(name)
+    }
+
+    /// The same copy again, on a branch that may still be there, for work that goes on after it was cleaned up.
+    pub async fn copy_again(&self, to: &Path, branch: &str, at: &str) -> anyhow::Result<()> {
+        let gate = gate(&self.dir);
+        let _hold = gate.lock().await;
+        let _ = git(&self.dir, &["worktree", "prune"]).await;
+        std::fs::create_dir_all(to.parent().unwrap())?;
+        git_bytes(&self.dir, &["worktree", "add", "-q", "--no-track", "-B", branch, &to.to_string_lossy(), at], LONG).await?;
+        Ok(())
+    }
+
+    /// Deletes the whole clone. Everything in it can be fetched again.
+    pub async fn delete(&self) -> anyhow::Result<()> {
+        let gate = gate(&self.dir);
+        let _hold = gate.lock().await;
+        if !self.dir.is_dir() {
+            return Ok(());
+        }
+        let gone = self.dir.with_file_name(format!("{}.gone-{}", self.dir.file_name().unwrap().to_string_lossy(), std::process::id()));
+        std::fs::rename(&self.dir, &gone).map_err(|_| anyhow::anyhow!("The copy of {} is in use right now.", self.slug))?;
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(gone)).await;
+        // The folder of the owner, if nothing else is in it.
+        let _ = std::fs::remove_dir(self.dir.parent().unwrap());
+        Ok(())
+    }
+
+    /// Forgets pull requests nobody has looked at for two months, and lets Git pack what is left.
+    pub async fn tidy(&self) {
+        let gate = gate(&self.dir);
+        let Ok(_hold) = gate.try_lock() else { return };
+        let old = chrono::Local::now().timestamp() - 60 * 86_400;
+        let refs = git(&self.dir, &["for-each-ref", "--format=%(refname) %(committerdate:unix)", "refs/patrol/pull"]).await.unwrap_or_default();
+        for r in refs.lines().filter_map(|l| l.split_once(' ')).filter(|(_, t)| t.parse::<i64>().is_ok_and(|t| t < old)).map(|x| x.0) {
+            let _ = git(&self.dir, &["update-ref", "-d", r]).await;
+        }
+        let _ = git_net(&self.dir, &["gc", "--auto", "-q"]).await;
     }
 
     /// Takes a working copy away. The folder is renamed first, which fails as a whole while a program still uses it.
@@ -244,6 +394,41 @@ pub mod tests {
         assert!(m.search(&r.head, "nothing-here", "**/*.js").await.unwrap().is_empty());
         assert!(m.search(&r.head, "(", "").await.is_err());
         assert!(m.history(&r.head, "src/tide.js").await.unwrap().lines().count() == 2);
+    }
+
+    #[test]
+    fn progress_is_read_from_gits_words() {
+        assert_eq!(progress("Receiving objects:  45% (1234/2743), 12.30 MiB | 3.00 MiB/s").as_deref(), Some("45%, 12.30 MB"));
+        assert_eq!(progress("Receiving objects:   3% (90/2743)").as_deref(), Some("3%"));
+        assert!(progress("remote: Counting objects: 100% (5/5), done.").is_none() && progress("").is_none());
+    }
+
+    /// The small kind of clone holds no file contents until they are asked for, and then gets them all at once.
+    #[tokio::test]
+    async fn small_clones_fetch_files_when_needed() {
+        let d = tempfile::tempdir().unwrap();
+        let from = d.path().join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        sample(&from).await;
+        for k in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+            git(&from, &["config", k, "true"]).await.unwrap();
+        }
+        let to = d.path().join("to");
+        let url = format!("file:///{}", from.to_string_lossy().replace('\\', "/"));
+        git_net(d.path(), &["clone", "-q", "--no-checkout", "--filter=blob:none", &url, &to.to_string_lossy()]).await.unwrap();
+        let m = Mirror { slug: Slug::parse("ann/tide-clock").unwrap(), dir: to };
+        let head = m.commit("origin/work").await.unwrap();
+        let missing = || async { git_here(&m.dir, &["rev-list", "--objects", "--no-walk", "--missing=print", &head]).await.unwrap().matches('?').count() };
+        assert_eq!(missing().await, 2);
+        m.fill(&[&head]).await.unwrap();
+        assert_eq!(missing().await, 0);
+        assert!(!m.has("0123456789012345678901234567890123456789").await);
+        let r = m.range("origin/main", "origin/work").await.unwrap();
+        assert_eq!(m.diff(&r).await.unwrap().len(), 2);
+        assert_eq!(m.names(&r.base, &r.head).await.unwrap(), ["AGENTS.md", "src/tide.js"]);
+        assert!(m.is_before(&r.base, &r.head).await && !m.is_before(&r.head, &r.base).await);
+        m.delete().await.unwrap();
+        assert!(!m.exists());
     }
 
     #[tokio::test]

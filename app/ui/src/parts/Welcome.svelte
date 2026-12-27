@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../lib/store.svelte';
   import type { Account } from '../lib/types';
+  import logo from '../brand/logo.webp';
   import Connect from './Connect.svelte';
   import FromGhost from './FromGhost.svelte';
   import Icon from './Icon.svelte';
@@ -19,6 +20,7 @@
 
 <div class="page">
   <div class="in">
+    <img src={logo} width="190" height="134" alt="" />
     <h1>Pull requests and issues, looked after</h1>
     <p class="soft lead">Three AI reviewers read every change and light three lamps: does it work, is it safe, does it fit. You decide, and nothing is posted without you.</p>
     <ol>
@@ -36,8 +38,8 @@
 </div>
 
 <style>
-  .page { flex: 1; overflow: auto; background: var(--bg); border-top: 1px solid var(--line); } .in { width: min(640px, 92vw); margin: 0 auto; padding: 7vh 0 60px; } h1 { font-size: 2em; letter-spacing: -0.02em; } .lead { font-size: 1.12em; margin: 8px 0 32px; max-width: 56ch; }
+  .page { flex: 1; overflow: auto; background: var(--bg); border-top: 1px solid var(--line); } .in { width: min(640px, 92vw); margin: 0 auto; padding: 5vh 0 60px; } img { display: block; margin: 0 0 20px -4px; } h1 { font-size: 2em; letter-spacing: -0.02em; } .lead { font-size: 1.12em; margin: 8px 0 32px; max-width: 56ch; }
   ol { list-style: none; margin: 0; padding: 0; } li { position: relative; display: flex; gap: 17px; padding-bottom: 25px; } li:not(:last-child)::before { content: ''; position: absolute; left: 11px; top: 25px; bottom: 1px; width: 1.5px; background: var(--line-strong); }
-  li > i { width: 23px; height: 23px; border-radius: 50%; border: 1.6px solid var(--line-strong); flex: none; display: grid; place-items: center; } .now > i { border-color: var(--text); } .done > i { background: var(--ok); border-color: var(--ok); color: var(--bg); } li > div { flex: 1; min-width: 0; }
+  li > i { width: 23px; height: 23px; border-radius: 50%; border: 1.6px solid var(--line-strong); flex: none; display: grid; place-items: center; } .now > i { border-color: var(--accent); background: var(--accent-wash); } .done > i { background: var(--ok); border-color: var(--ok); color: var(--bg); } li > div { flex: 1; min-width: 0; }
   .last { margin-top: 10px; } h2 { font-size: 1.12em; line-height: 23px; color: var(--faint); } .now h2, .done h2 { color: var(--text); } p { margin: 5px 0 11px; } .acts + p { margin-top: 10px; } .now > div > :global(.take) { margin-top: 10px; }
 </style>

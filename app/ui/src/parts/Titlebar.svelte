@@ -1,7 +1,9 @@
 <script lang="ts">
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { app } from '../lib/store.svelte';
+  import badge from '../brand/badge.png';
   import Icon from './Icon.svelte';
+  import Name from './Name.svelte';
   const w = getCurrentWindow();
   let full = $state(false);
   $effect(() => {
@@ -13,9 +15,10 @@
 </script>
 
 <header data-tauri-drag-region>
-  <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M5.500 4v10M5.500 9h2.600c2.300 0 3.700-1.300 3.700-3.500" fill="none" stroke="var(--faint)" stroke-width="1.500" /><circle cx="5.500" cy="4" r="2.200" fill="var(--ok)" /><circle cx="5.500" cy="14" r="2.200" fill="var(--bad)" /><circle cx="12" cy="5" r="2.200" fill="var(--mid)" /></svg>
-  <b data-tauri-drag-region>PullPatrol</b>
+  <img src={badge} width="34" height="34" alt="" data-tauri-drag-region /><Name size="1.55em" />
   <div class="grow" data-tauri-drag-region></div>
+  {#each Object.entries(app.fetching).slice(0, 1) as [repo, how]}<span class="soft get cut" role="status" data-tauri-drag-region>Getting {repo.split('/')[1]}: {how}</span>{/each}
+  {#if app.update}<button class="btn small new" title="Opens the download page" onclick={() => app.link(app.update!.url)}>Version {app.update.version} is out</button>{/if}
   {#if app.account.user}<span class="faint who" data-tauri-drag-region>{app.account.user}</span>{/if}
   <div class="ctl">
     <button aria-label="Minimize" onclick={() => w.minimize()}><Icon name="min" /></button>
@@ -25,8 +28,10 @@
 </header>
 
 <style>
-  header { display: flex; align-items: center; gap: 9px; height: 38px; padding-left: 15px; flex: none; }
-  b { font-weight: 650; } .who { margin-right: 8px; }
+  header { display: flex; align-items: center; gap: 11px; height: 52px; padding-left: 13px; flex: none; }
+  /* A ring as in the brand guide, so that the dark badge stands out on a dark bar. */
+  img { border-radius: 50%; box-shadow: 0 0 0 1.5px var(--line-strong); flex: none; }
+  .get { margin-right: 8px; font-variant-numeric: tabular-nums; min-width: 0; } .new { margin-right: 8px; } .who { margin-right: 8px; }
   .ctl { display: flex; align-self: stretch; }
   .ctl button { width: 44px; display: grid; place-items: center; color: var(--soft); }
   .ctl button:hover { background: var(--hover); color: var(--text); }

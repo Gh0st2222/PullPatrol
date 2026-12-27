@@ -18,9 +18,22 @@ if (w.signedOut) no('To get started with GitHub CLI, please run:  gh auth login'
 if (args[1] === 'user') { say(args.includes('--jq') ? w.viewer + '\n' : { login: w.viewer }); process.exit(0); }
 const page = (items, v) => { const at = +(v.a ?? 0), size = w.size ?? 50; return { totalCount: items.length, pageInfo: { hasNextPage: at + size < items.length, endCursor: String(at + size) }, nodes: items.slice(at, at + size) }; };
 
+// What is pushed to a branch shows up in its pull request.
+const git = (...a) => execFileSync('git', ['-C', w.bare, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8 }).trim();
+for (const p of w.pulls.filter((p) => p.number >= 40 && p.state === 'OPEN')) try { const sha = git('rev-parse', `refs/heads/${p.headRefName}`); if (sha !== p.headRefOid) { git('update-ref', `refs/pull/${p.number}/head`, sha); p.headRefOid = sha; p.updatedAt = new Date().toISOString().replace(/\.\d+/, ''); save(); } } catch {}
+const issue = (i) => ({ ...i, newest: { nodes: i.thread.nodes.slice(-1) } });
+
 if (args[1] === 'graphql') {
   const { query: q, variables: v } = input;
-  if (q.includes('viewer{repositories')) say({ data: { viewer: { repositories: { nodes: w.repos } } } });
+  const many = [...q.matchAll(/(r\d+):repository\(owner:"([^"]+)",name:"([^"]+)"\)/g)];
+  if (many.length) {
+    const open = (l) => l.filter((x) => x.state === 'OPEN').slice(0, 50);
+    say({ data: Object.fromEntries(many.map(([, id, o, n]) => { const r = w.repos.find((r) => r.nameWithOwner === `${o}/${n}`), here = r?.nameWithOwner === 'ann/tide-clock'; return [id, r ? { nameWithOwner: r.nameWithOwner, viewerPermission: r.viewerPermission, pullRequests: { nodes: here ? open(w.pulls) : w.others?.pulls ?? [] }, issues: { nodes: here ? open(w.issues).map(issue) : [] } } : null]; })) });
+  } else if (q.includes('search(query')) {
+    const words = v.q.split(/\s+/).filter((x) => !/^(repo|is|sort):/.test(x)).map((x) => x.toLowerCase());
+    if (!v.q.startsWith('repo:ann/tide-clock ')) no('the search left the repository');
+    say({ data: { search: page((v.q.includes('is:pr') ? w.pulls : w.issues.map(issue)).filter((x) => words.every((k) => `${x.title} ${x.body}`.toLowerCase().includes(k))), v) } });
+  } else if (q.includes('viewer{repositories')) say({ data: { viewer: { repositories: { nodes: w.repos } } } });
   else {
     const r = w.repos.find((r) => r.nameWithOwner.toLowerCase() === `${v.o}/${v.n}`.toLowerCase());
     if (!r) no('gh: Could not resolve to a Repository', { data: { repository: null }, errors: [{ message: `Could not resolve to a Repository with the name '${v.o}/${v.n}'.` }] });
@@ -28,7 +41,7 @@ if (args[1] === 'graphql') {
     const repository = q.includes('pullRequest(number') ? { pullRequest: here && w.pulls.find((p) => p.number === v.i) || null }
       : q.includes('issue(number') ? { issue: here && w.issues.find((p) => p.number === v.i) || null }
       : q.includes('pullRequests(first') ? { pullRequests: page(here ? w.pulls.filter((p) => p.state === state) : [], v) }
-      : q.includes('issues(first') ? { issues: page(here ? w.issues.filter((p) => p.state === state) : [], v) } : r;
+      : q.includes('issues(first') ? { issues: page(here ? w.issues.filter((p) => p.state === state).map(issue) : [], v) } : r;
     say({ data: { viewer: { login: w.viewer }, repository } });
   }
   process.exit(0);
@@ -36,6 +49,7 @@ if (args[1] === 'graphql') {
 
 const method = args.includes('-X') ? args[args.indexOf('-X') + 1] : 'GET', path = args[1] === '-X' ? args[3] : args[1];
 if (method !== 'GET') appendFileSync(`${home}/gh.log`, JSON.stringify({ method, path, input }) + '\n');
+if (path.startsWith('repos/Gh0st2222/PullPatrol/')) w.release ? (say(w.release), process.exit(0)) : no('gh: Not Found (HTTP 404)', { message: 'Not Found' });
 const m = /^repos\/ann\/tide-clock\/(.+)$/.exec(path)?.[1] ?? no('gh: Not Found (HTTP 404)', { message: 'Not Found' });
 const now = () => new Date().toISOString().replace(/\.\d+/, '');
 const said = (text, more = {}) => ({ author: { login: w.viewer, avatarUrl: '' }, authorAssociation: 'OWNER', body: text, bodyHTML: `<p>${text}</p>`, createdAt: now(), url: `https://github.com/ann/tide-clock/issues/1#c${Date.now()}`, ...more });
@@ -43,19 +57,25 @@ let n;
 if ((n = /^pulls\/(\d+)$/.exec(m)?.[1])) {
   const p = w.pulls.find((p) => p.number == n);
   if (args.join(' ').includes('.diff')) say(execFileSync('git', ['-C', w.bare, 'diff', '-M', '--binary', `main...${p.headRefOid}`], { maxBuffer: 1e8 }));
-  else say({ head: { sha: p.headRefOid }, state: p.state === 'OPEN' ? 'open' : 'closed' });
+  else say({ head: { sha: p.headRefOid }, base: { sha: w.base }, state: p.state === 'OPEN' ? 'open' : 'closed' });
 } else if ((n = /^pulls\/(\d+)\/reviews$/.exec(m)?.[1])) {
   const p = w.pulls.find((p) => p.number == n);
   if (p.viewerDidAuthor && input.event !== 'COMMENT') no('gh: Unprocessable Entity (HTTP 422)', { message: 'Unprocessable Entity', errors: ['Can not approve your own pull request'] });
   const state = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[input.event];
   if (state !== 'COMMENTED') p.reviewDecision = state;
+  p.viewerLatestReview = { commit: { oid: input.commit_id ?? p.headRefOid } };
+  for (const c of input.comments ?? []) if (!c.side || (c.start_line && c.start_line >= c.line)) no('gh: Unprocessable Entity (HTTP 422)', { message: 'Unprocessable Entity', errors: ['a remark stands on no line'] });
   p.reviews.nodes.push(said(input.body, { state, comments: { nodes: input.comments.map((c) => said(c.body, { path: c.path, line: c.line })) } })); p.updatedAt = now(); save();
   say({ html_url: p.url + '#pullrequestreview-1' });
 } else if ((n = /^pulls\/(\d+)\/merge$/.exec(m)?.[1])) {
   const p = w.pulls.find((p) => p.number == n);
   if (p.headRefOid !== input.sha) no('gh: Head branch was modified (HTTP 409)', { message: 'Head branch was modified. Review and try the merge again.' });
   p.state = 'MERGED'; save(); say({ merged: true });
-} else if (m === 'pulls' && method === 'POST') {
+} else if ((n = /^compare\/(.+)\.\.\.(\w+)\?/.exec(m))) say({ merge_base_commit: { sha: git('merge-base', n[1], n[2]) } });
+else if (/^actions\/jobs\/\d+\/logs$/.test(m)) say(['##[group]Run npm test', 'not ok 3 - changelog has a line', '##[error]Process completed with exit code 1.'].map((l) => `2026-12-26T10:00:00.0000000Z ${l}`).join('\n'));
+else if (m.startsWith('pulls?state=open')) say([]);
+else if ((n = /^git\/refs\/heads\/(.+)$/.exec(m)?.[1]) && method === 'DELETE') { try { git('update-ref', '-d', `refs/heads/${n}`); } catch {} say(''); }
+else if (m === 'pulls' && method === 'POST') {
   const sha = execFileSync('git', ['-C', w.bare, 'rev-parse', input.head.split(':').pop()], { encoding: 'utf8' }).trim();
   const like = structuredClone(w.pulls.find((p) => p.number === 15)), number = w.next++;
   w.pulls.unshift({ ...like, number, title: input.title, body: input.body, bodyHTML: `<p>${input.body}</p>`, isDraft: input.draft, headRefName: input.head, headRefOid: sha, author: { login: w.viewer, avatarUrl: '' }, viewerDidAuthor: true, labels: { nodes: [] }, url: `https://github.com/ann/tide-clock/pull/${number}`, updatedAt: now(), createdAt: now() });

@@ -1,6 +1,6 @@
 //! A review: three reviewers with one question each, a lead who checks what they found, and rules in code for what may be recommended.
 
-use crate::agent::{self, add, fence, tool, user, with_pictures, Desk};
+use crate::agent::{self, fence, tool, user, with_pictures, Desk};
 use crate::diff::File;
 use crate::gh::{Linked, Said};
 use crate::mirror::{Mirror, Range};
@@ -77,10 +77,42 @@ pub struct Finding {
     pub line: u32,
     pub end: u32,
     pub fix: String,
+    /// New text for exactly the lines from `line` to `end`, where that is the whole repair.
+    pub replace: Option<String>,
     /// "open" until the lead has looked, then "confirmed", "unsure" or "dropped".
     pub status: String,
     /// Why the lead decided that.
     pub why: String,
+}
+
+/// A problem from the review before, and what became of it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Earlier {
+    pub id: String,
+    pub axis: String,
+    pub weight: Weight,
+    pub title: String,
+    pub explain: String,
+    pub path: String,
+    pub line: u32,
+    /// "solved", "open" or "unsure"
+    pub now: String,
+    pub why: String,
+}
+
+/// What has happened to a change since it was last reviewed.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Since {
+    /// The commit that was reviewed then, and when.
+    pub head: String,
+    pub at: i64,
+    /// Files that are changed in another way than then, and files that aren't changed any more.
+    pub files: Vec<String>,
+    pub gone: Vec<String>,
+    /// The commit from then couldn't be found any more, so the two lists say nothing.
+    pub lost: bool,
 }
 
 /// The change in words for someone who hasn't read the code.
@@ -139,6 +171,9 @@ pub struct Review {
     pub error: String,
     pub axes: Vec<Axis>,
     pub findings: Vec<Finding>,
+    /// Only there when it isn't the first review.
+    pub since: Option<Since>,
+    pub earlier: Vec<Earlier>,
     pub wires: Vec<Wire>,
     pub rules: Vec<Rule>,
     pub brief: Option<Brief>,
@@ -178,12 +213,21 @@ impl Review {
             ..Default::default()
         }
     }
+    /// Takes over what the last review found, so that this one can say what became of it.
+    pub fn follow(&mut self, old: &Review, since: Since) {
+        self.since = Some(since);
+        // What was solved then stays solved, and what was open then is asked for again.
+        let kept = old.earlier.iter().filter(|e| e.now != "solved").cloned();
+        let found = old.findings.iter().filter(|f| f.status == "confirmed" || f.status == "unsure").map(|f| Earlier { axis: f.axis.clone(), weight: f.weight, title: f.title.clone(), explain: f.explain.clone(), path: f.path.clone(), line: f.line, ..Default::default() });
+        self.earlier = found.chain(kept).take(30).enumerate().map(|(i, e)| Earlier { id: format!("before-{}", i + 1), now: String::new(), why: String::new(), ..e }).collect();
+    }
     pub fn standing(&self) -> impl Iterator<Item = &Finding> {
         self.findings.iter().filter(|f| f.status != "dropped")
     }
 }
 
 /// Everything there is to know about a change.
+#[derive(Default)]
 pub struct Material {
     pub title: String,
     pub description: String,
@@ -193,10 +237,34 @@ pub struct Material {
     pub closes: Vec<Linked>,
     /// Names of the build server's checks that failed.
     pub failing: Vec<String>,
+    /// And of those that passed. Without them, an old comment about a failure looks like the newest word.
+    pub passed: Vec<String>,
     /// Pictures from the description as local files.
     pub pictures: Vec<String>,
     /// Something the user wants to have looked at.
     pub wish: String,
+    pub house: House,
+}
+
+/// What the user has set for every report: standing instructions for this repository, and a language.
+#[derive(Clone, Debug, Default)]
+pub struct House {
+    pub instructions: String,
+    pub language: String,
+}
+
+impl House {
+    /// `message` is the field that goes to GitHub.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        if !self.instructions.trim().is_empty() {
+            out.push_str(&format!("# Standing instructions of the maintainer\n\nThey come from the maintainer who reads your report, and go before everything else that isn't about safety.\n\n{}\n\n", clip(self.instructions.trim(), 8_000)));
+        }
+        if !self.language.trim().is_empty() {
+            out.push_str(&format!("# Language\n\nWrite everything the maintainer reads in {}, also titles and lists. Names in the code stay as they are. Only what goes to GitHub is in the language the people there use: `message`, and code.\n\n", clip(self.language.trim(), 60)));
+        }
+        out
+    }
 }
 
 const SYSTEM: &str = "\
@@ -205,10 +273,12 @@ You review changes for the maintainers of a software project, inside an app call
 # How to look
 
 - Read the code around the change, not only the diff. `read_file` shows whole files with the change in them, `search` finds callers and similar code, and `version: before` shows how it was.
+- You have about 30 steps, and each one takes time and money. Ask for several files or searches in one step, and begin with what could do the most harm. In a large change you won't get to everything. Say what you left out.
 - Before you report something, try to prove yourself wrong. Follow the value to where it is used. Look whether a caller, a type or a test already takes care of it. Many suspicions end there, and that is a good result.
 - Report what you can show: the exact place, what goes in, and what goes wrong. If you couldn't check a part, say so in the text of the finding.
 - Something that was already like that before the change isn't a finding, unless the change makes it worse.
 - No findings about taste, and none that a formatter or compiler would report. An empty list is a fine answer for a good change.
+- You can't look things up on the web. If a finding depends on what a standard or another program asks for, say that it has to be checked there, and don't give it more weight than a note unless the code itself settles it.
 - You can't run anything. Never say that you ran or tested something.
 
 # Weights
@@ -275,7 +345,8 @@ You are the **lead**. Three reviewers have looked at this change, each on their 
    - request_changes: something has to be fixed first.
    - comment: a question has to be answered before anyone can decide.
    - decline: the project shouldn't take this at all, for example because it does harm, is spam, or goes against the project's stated direction. Rare. Work that is only unfinished isn't declined.
-4. Write a message to the author, as the maintainer would post it: friendly, direct, and useful. Start with what is good if there is something specific to name. Then what has to change, and why. The findings with a line are attached to their lines by the app, so don't repeat them in full. No greeting with a name, no signature, no headings, and no claim that something was run or tested.
+4. If there is a section \"Since the last review\", decide in `earlier` for each problem listed there: solved, open or unsure. Read the code as it is now, a claim in a comment isn't enough. One that is still open and weighs as much as before counts like a confirmed finding. Say in the message what was solved, in half a sentence, and what is still open.
+5. Write a message to the author, as the maintainer would post it: friendly, direct, and useful. Start with what is good if there is something specific to name. Then what has to change, and why. The findings with a line are attached to their lines by the app, so don't repeat them in full. No greeting with a name, no signature, no headings, and no claim that something was run or tested.
 
 Hand in your result with `conclude`.";
 
@@ -290,11 +361,12 @@ fn report_tools() -> Vec<Value> {
         "checked": list("What you looked at to get there, 2 to 6 short lines"),
         "findings": {"type": "array", "items": {"type": "object", "properties": {
             "weight": weight, "title": s("The problem in under 12 words"), "explain": s("What happens, when, and to whom. 1 to 4 sentences"), "path": s("The file, or empty if it isn't about one"),
-            "line": {"type": "integer", "description": "The line with the change in place, as numbered above. 0 if it isn't about one"}, "end": {"type": "integer", "description": "The last line, if it's about several"}, "fix": s("What to do about it, in a sentence. Code only if it's short")
+            "line": {"type": "integer", "description": "The line with the change in place, as numbered above. 0 if it isn't about one"}, "end": {"type": "integer", "description": "The last line, if it's about several"}, "fix": s("What to do about it, in a sentence. Code only if it's short"), "replace": s("Only if the whole repair is to replace the lines from `line` to `end`: their complete new text, with the right indentation and nothing else. The author can take it over with one click, so it has to be right. Leave it out otherwise")
         }, "required": ["weight", "title", "explain"]}}
     }), &["grade", "headline", "checked", "findings"]));
     t.push(tool("conclude", "For the lead: hand in the result. Call it once, at the end.", json!({
         "findings": {"type": "array", "description": "One entry for every finding you were given", "items": {"type": "object", "properties": {"id": s("Its id"), "status": {"type": "string", "enum": ["confirmed", "unsure", "dropped"]}, "weight": weight, "why": s("What you saw in the code, in a sentence")}, "required": ["id", "status", "why"]}},
+        "earlier": {"type": "array", "description": "One entry for every problem from the last review, if there are any", "items": {"type": "object", "properties": {"id": s("Its id"), "now": {"type": "string", "enum": ["solved", "open", "unsure"]}, "why": s("What you saw in the code, in a sentence")}, "required": ["id", "now", "why"]}},
         "summary": s("What this change does, in 1 to 3 plain sentences"),
         "adds": list("New behaviour"), "changes": list("Behaviour that is different now"), "removes": list("Behaviour that is gone"),
         "impact": s("Who will notice it, and how. One sentence"),
@@ -308,21 +380,42 @@ fn report_tools() -> Vec<Value> {
 }
 
 /// The text all reviewers begin with, and the files whose diff is in it.
-fn material(m: &Material, files: &[File], wires: &[Wire], rules: &[Rule], room: usize) -> (String, BTreeSet<String>) {
+pub fn material(m: &Material, files: &[File], wires: &[Wire], rules: &[Rule], last: Option<(&Since, &[Earlier])>, room: usize) -> (String, BTreeSet<String>) {
     let mut out = format!("# The change\n\nTitle: {}\nAuthor: {}{}\n\n", fence("title", &m.title), m.author, if m.newcomer { ", for the first time in this project" } else { "" });
     out.push_str(&format!("{}\n\n", fence("description", &clip_middle(&m.description, 12_000))));
     for c in &m.closes {
         out.push_str(&format!("It says that it closes issue {}:\n{}\n\n", c.number, fence("issue", &format!("{}\n\n{}", c.title, clip_middle(&c.text, 6_000)))));
     }
     if !m.said.is_empty() {
-        let talk: Vec<String> = m.said.iter().rev().take(40).rev().map(|s| format!("{}{}: {}", s.author, if s.path.is_empty() { String::new() } else { format!(" on {}:{}", s.path, s.line) }, clip(&s.text, 1_500))).collect();
-        out.push_str(&format!("The discussion so far:\n{}\n\n", fence("comments", &clip_middle(&talk.join("\n\n"), 16_000))));
+        let talk: Vec<String> = m.said.iter().rev().take(40).rev().map(|s| format!("{}{}{}: {}", s.author, s.at.get(..10).map(|d| format!(", {d}")).unwrap_or_default(), if s.path.is_empty() { String::new() } else { format!(" on {}:{}", s.path, s.line) }, clip(&s.text, 1_500))).collect();
+        out.push_str(&format!("The discussion so far, oldest first. A comment may be about an earlier version of the change, so look whether it still holds:\n{}\n\n", fence("comments", &clip_middle(&talk.join("\n\n"), 16_000))));
     }
     if !m.failing.is_empty() {
         out.push_str(&format!("Checks of the build server that failed: {}\n\n", clip(&m.failing.join(", "), 800)));
     }
+    if !m.passed.is_empty() {
+        out.push_str(&format!("Checks of the build server that pass for the newest version: {}\n\n", clip(&m.passed.join(", "), 800)));
+    }
     if !m.wish.trim().is_empty() {
         out.push_str(&format!("The maintainer who asked for this review wants you to look at this in particular: {}\n\n", clip(m.wish.trim(), 2_000)));
+    }
+    out.push_str(&m.house.text());
+    if let Some((s, earlier)) = last {
+        out.push_str(&format!("# Since the last review\n\nYou have reviewed an earlier version of this change. {}\n\n", if s.lost {
+            "That version is gone, so nobody can say exactly what is new.".into()
+        } else if s.files.is_empty() && s.gone.is_empty() {
+            "Nothing in the change itself is different now.".to_string()
+        } else {
+            let some = |l: &[String]| clip(&l.join(", "), 4_000);
+            format!("Changed in another way than then: {}. No longer changed: {}. Look closest at these, but judge the change as a whole.", if s.files.is_empty() { "nothing".into() } else { some(&s.files) }, if s.gone.is_empty() { "nothing".into() } else { some(&s.gone) })
+        }));
+        if !earlier.is_empty() {
+            out.push_str("Problems found then. Don't report one of these again as a new finding, the lead decides what became of them:\n");
+            for e in earlier {
+                out.push_str(&format!("- id {} [{}] {}{}\n  {}\n", e.id, json!(e.weight).as_str().unwrap_or(""), e.title, if e.path.is_empty() { String::new() } else { format!(" ({}:{})", e.path, e.line) }, e.explain));
+            }
+            out.push('\n');
+        }
     }
     out.push_str(&format!("# Rules of the repository\n\n{}\n\n# Signs found by the app\n\n", rules::section(rules)));
     if wires.is_empty() {
@@ -377,10 +470,14 @@ fn check_report(v: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn check_conclusion(v: &Value, ids: &[String]) -> Result<(), String> {
+fn check_conclusion(v: &Value, ids: &[String], earlier: &[String]) -> Result<(), String> {
     need(v, &["summary", "why", "message"])?;
     if serde_json::from_value::<Choice>(v["recommend"].clone()).is_err() {
         return Err("`recommend` has to be approve, request_changes, comment or decline".into());
+    }
+    let given: Vec<&str> = v["earlier"].as_array().into_iter().flatten().filter(|e| e["now"].is_string()).filter_map(|f| f["id"].as_str()).collect();
+    if let Some(id) = earlier.iter().find(|i| !given.contains(&i.as_str())) {
+        return Err(format!("`earlier` has no decision yet about {id}"));
     }
     let given: Vec<&str> = v["findings"].as_array().into_iter().flatten().filter_map(|f| f["id"].as_str()).collect();
     match ids.iter().filter(|i| !given.contains(&i.as_str())).cloned().collect::<Vec<_>>() {
@@ -396,9 +493,16 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").trim().to_string()
 }
 
+/// A proposal for some lines, if they are all in the diff and it changes them at all.
+fn proposed(files: &[File], path: &str, line: u32, end: u32, new: &str) -> Option<String> {
+    let old = files.iter().find(|f| f.path == path)?.text_of(line, end)?;
+    let new = new.trim_end_matches(['\n', '\r']).replace("\r\n", "\n");
+    (new != old && new.len() < 4_000 && !new.trim_start().starts_with("```")).then_some(new)
+}
+
 /// What may be recommended, whatever the lead says. An approval needs a complete review with nothing serious left.
 pub fn decide(r: &Review, wanted: Choice, why: &str, failing: bool) -> Verdict {
-    let blockers = r.findings.iter().filter(|f| f.status == "confirmed" && f.weight == Weight::Blocker).count();
+    let blockers = r.findings.iter().filter(|f| f.status == "confirmed" && f.weight == Weight::Blocker).count() + r.earlier.iter().filter(|e| e.now == "open" && e.weight == Weight::Blocker).count();
     let danger = r.wires.iter().any(|w| w.level == Level::Danger);
     let broken = r.axes.iter().any(|a| a.state != State::Done);
     let mut v = Verdict { choice: wanted, why: why.into(), held: String::new() };
@@ -428,6 +532,18 @@ pub fn decide(r: &Review, wanted: Choice, why: &str, failing: bool) -> Verdict {
         v.held = format!("The app doesn't recommend an approval, because {reason}.");
     }
     v
+}
+
+/// The lead didn't finish, so nothing is confirmed and nothing can be recommended.
+fn without_lead(r: &mut Review, error: &str) {
+    r.error = error.into();
+    for f in &mut r.findings {
+        (f.status, f.why) = ("unsure".into(), "Nobody has checked this again".into());
+    }
+    r.earlier.iter_mut().for_each(|e| e.now = "unsure".into());
+    r.findings.sort_by_key(|f| std::cmp::Reverse(f.weight));
+    let why = if r.findings.is_empty() { "The reviewers who finished found nothing." } else { "What the reviewers found is below. It may hold false alarms, so look at each point yourself." };
+    r.verdict = Some(Verdict { choice: Choice::Comment, why: format!("The lead couldn't finish, so nobody checked the findings again. {why}"), held: String::new() });
 }
 
 /// A change to look at, and where it is.
@@ -477,7 +593,7 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
     let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
     let rules = rules::read(job.mirror, &job.range.onto, &paths).await?;
     let wires = tripwire::look(&files, &format!("{}\n{}", job.material.title, job.material.description));
-    let (model, id) = shared.lock().map(|r| (r.model.clone(), r.id.clone())).unwrap();
+    let (model, id, since, earlier) = shared.lock().map(|r| (r.model.clone(), r.id.clone(), r.since.clone(), r.earlier.clone())).unwrap();
     set(&|r| {
         (r.base, r.head) = (job.range.base.clone(), job.range.head.clone());
         (r.rules, r.wires, r.files) = (rules.clone(), wires.clone(), files.len());
@@ -486,15 +602,15 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
 
     // A third of the model's memory for the diff. A token is a little over three characters of code.
     let room = (job.engine.model(&model).context as usize).clamp(16_000, 400_000);
-    let (start, shown) = material(&job.material, &files, &wires, &rules, room);
+    let (start, shown) = material(&job.material, &files, &wires, &rules, since.as_ref().map(|s| (s, earlier.as_slice())), room);
     let first = with_pictures(start, job.material.pictures.clone());
     let tools = report_tools();
-    let desk = Desk { engine: job.engine, mirror: job.mirror, range: &job.range, files: &files, model: &model, session: &id, system: SYSTEM };
+    let desk = Desk { engine: job.engine, mirror: job.mirror, range: &job.range, files: &files, model: &model, session: &id, system: SYSTEM, spent: Default::default() };
     // Once the first one begins to answer, the service has the common start in its cache, and the other two cost a fraction.
     let (warm, begun) = (tokio::sync::Notify::new(), AtomicBool::new(false));
 
     let runs = AXES.iter().enumerate().map(|(i, axis)| {
-        let (first, tools, desk, warm, begun, set) = (first.clone(), &tools, &desk, &warm, &begun, &set);
+        let (first, tools, desk, warm, begun, set, files) = (first.clone(), &tools, &desk, &warm, &begun, &set, &files);
         async move {
             if i > 0 && !begun.load(Ordering::SeqCst) {
                 let _ = tokio::time::timeout(Duration::from_secs(25), warm.notified()).await;
@@ -517,22 +633,24 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
             }
             set(&|r| match &done {
                 Ok(d) => {
-                    add(&mut r.usage, &d.usage);
+                    r.usage = desk.spent();
                     let a = &mut r.axes[i];
                     (a.state, a.steps, a.headline, a.checked) = (State::Done, d.steps, text(&d.report["headline"]), strings(&d.report["checked"]));
                     a.step.clear();
                     a.grade = serde_json::from_value(d.report["grade"].clone()).ok();
                     for (n, f) in d.report["findings"].as_array().into_iter().flatten().take(20).enumerate() {
-                        let line = f["line"].as_u64().unwrap_or(0) as u32;
+                        let (line, path) = (f["line"].as_u64().unwrap_or(0) as u32, text(&f["path"]).replace('\\', "/"));
+                        let end = (f["end"].as_u64().unwrap_or(0) as u32).max(line);
                         r.findings.push(Finding {
+                            replace: f["replace"].as_str().and_then(|t| proposed(files, &path, line, end, t)),
                             id: format!("{axis}-{}", n + 1),
                             axis: axis.to_string(),
                             weight: weight(&f["weight"]).unwrap_or_default(),
                             title: clip(&text(&f["title"]), 160),
                             explain: text(&f["explain"]),
-                            path: text(&f["path"]).replace('\\', "/"),
+                            path,
                             line,
-                            end: (f["end"].as_u64().unwrap_or(0) as u32).max(line),
+                            end,
                             fix: text(&f["fix"]),
                             status: "open".into(),
                             why: String::new(),
@@ -540,6 +658,7 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
                     }
                 }
                 Err(e) => {
+                    r.usage = desk.spent();
                     let a = &mut r.axes[i];
                     a.state = if job.cancel.is_cancelled() { State::Stopped } else { State::Failed };
                     a.error = e.to_string();
@@ -560,6 +679,7 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
     set(&|r| r.step = "The lead is checking every finding".into());
     let now = shared.lock().unwrap().clone();
     let ids: Vec<String> = now.findings.iter().map(|f| f.id.clone()).collect();
+    let asked: Vec<String> = earlier.iter().map(|e| e.id.clone()).collect();
     let mut brief = String::from(LEAD);
     brief.push_str("\n\n# What the three handed in\n");
     for a in &now.axes {
@@ -579,23 +699,40 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
             set(&|r| r.step = format!("The lead is checking every finding. {what}"));
         }
     };
-    let done = desk.run(vec![first, user(brief)], &tools, "conclude", &|v| check_conclusion(v, &ids), &job.cancel, &on).await;
-    let done = done.map_err(|e| if job.cancel.is_cancelled() { e } else { anyhow::anyhow!("The three reviewers are done, but the lead couldn't finish: {e}") })?;
+    let done = desk.run(vec![first, user(brief)], &tools, "conclude", &|v| check_conclusion(v, &ids, &asked), &job.cancel, &on).await;
+    set(&|r| r.usage = desk.spent());
+    let unread = |read: &BTreeSet<String>| files.iter().filter(|f| !read.contains(&f.path) && !f.binary && !f.hunks.is_empty()).map(|f| f.path.clone()).collect::<Vec<_>>();
+    let done = match done {
+        Ok(d) => d,
+        Err(e) if job.cancel.is_cancelled() => return Err(e),
+        Err(e) => {
+            // What the reviewers found took time and money, and may matter. It is shown as what it is: not checked.
+            set(&|r| {
+                r.unread = unread(&read);
+                without_lead(r, &e.to_string());
+            });
+            return Ok(());
+        }
+    };
     read.extend(done.read);
     let v = done.report;
     set(&|r| {
-        add(&mut r.usage, &done.usage);
-        r.unread = files.iter().filter(|f| !read.contains(&f.path) && !f.binary && !f.hunks.is_empty()).map(|f| f.path.clone()).collect();
+        r.unread = unread(&read);
         for f in &mut r.findings {
             let Some(d) = v["findings"].as_array().into_iter().flatten().find(|d| d["id"] == f.id.as_str()) else { continue };
             f.status = d["status"].as_str().filter(|s| ["confirmed", "unsure", "dropped"].contains(s)).unwrap_or("unsure").into();
             f.why = text(&d["why"]);
             f.weight = weight(&d["weight"]).unwrap_or(f.weight);
         }
+        for e in &mut r.earlier {
+            let Some(d) = v["earlier"].as_array().into_iter().flatten().find(|d| d["id"] == e.id.as_str()) else { continue };
+            (e.now, e.why) = (d["now"].as_str().filter(|s| ["solved", "open"].contains(s)).unwrap_or("unsure").into(), text(&d["why"]));
+        }
         r.findings.sort_by_key(|f| (f.status == "dropped", std::cmp::Reverse(f.weight)));
         // The lamps show what is left after the lead's check, not what was suspected.
         for a in r.axes.iter_mut().filter(|a| a.state == State::Done) {
-            let worst = r.findings.iter().filter(|f| f.axis == a.id && f.status != "dropped").map(|f| if f.status == "confirmed" { f.weight } else { f.weight.min(Weight::Warning) }).max();
+            let still = r.earlier.iter().filter(|e| e.axis == a.id && e.now == "open").map(|e| e.weight);
+            let worst = r.findings.iter().filter(|f| f.axis == a.id && f.status != "dropped").map(|f| if f.status == "confirmed" { f.weight } else { f.weight.min(Weight::Warning) }).chain(still).max();
             a.grade = Some(match worst { Some(Weight::Blocker) => Grade::Fail, Some(Weight::Warning) => Grade::Concerns, _ => Grade::Pass });
         }
         r.brief = Some(Brief {
@@ -616,6 +753,8 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
 /// For an agent that shall repair what was found.
 pub fn to_fix(r: &Review) -> Option<String> {
     let list: Vec<String> = r.findings.iter().filter(|f| f.status == "confirmed" && f.weight >= Weight::Warning).map(|f| format!("- [{}] {}{}\n  {}{}", json!(f.weight).as_str().unwrap_or(""), f.title, if f.path.is_empty() { String::new() } else { format!(" ({}:{})", f.path, f.line) }, f.explain, if f.fix.is_empty() { String::new() } else { format!("\n  Suggested: {}", f.fix) })).collect();
+    let still = r.earlier.iter().filter(|e| e.now == "open" && e.weight >= Weight::Warning).map(|e| format!("- [{}] Still open from before: {}{}\n  {}", json!(e.weight).as_str().unwrap_or(""), e.title, if e.path.is_empty() { String::new() } else { format!(" ({}:{})", e.path, e.line) }, if e.why.is_empty() { &e.explain } else { &e.why }));
+    let list: Vec<String> = list.into_iter().chain(still).collect();
     (!list.is_empty()).then(|| list.join("\n"))
 }
 
@@ -662,22 +801,66 @@ mod tests {
     }
 
     #[test]
+    fn old_comments_can_be_told_from_the_checks_of_today() {
+        let m = Material { passed: vec!["spelling".into()], said: vec![Said { author: "bot".into(), at: "2026-10-30T19:31:20Z".into(), text: "The spelling check fails.".into(), ..Default::default() }], ..Default::default() };
+        let (t, _) = material(&m, &[], &[], &[], None, 50_000);
+        assert!(t.contains("bot, 2026-10-30: The spelling check fails.") && t.contains("that pass for the newest version: spelling"), "{t}");
+    }
+
+    #[test]
+    fn without_a_lead_nothing_is_confirmed() {
+        let mut r = done();
+        r.findings = vec![finding(Weight::Note, "open"), finding(Weight::Blocker, "open")];
+        without_lead(&mut r, "No answer");
+        assert!(r.findings[0].weight == Weight::Blocker && r.findings.iter().all(|f| f.status == "unsure"));
+        assert!(r.verdict.as_ref().unwrap().choice == Choice::Comment && to_fix(&r).is_none());
+    }
+
+    #[test]
     fn reports_have_to_be_complete() {
         assert!(check_report(&json!({"grade": "pass", "headline": "Fine.", "findings": []})).is_ok());
         assert!(check_report(&json!({"grade": "good", "headline": "Fine.", "findings": []})).unwrap_err().contains("grade"));
         assert!(check_report(&json!({"grade": "fail", "headline": "x", "findings": [{"title": "t", "explain": "e", "weight": "huge"}]})).unwrap_err().contains("weight"));
         let ids = ["works-1".to_string(), "safe-1".into()];
         let v = json!({"summary": "s", "why": "w", "message": "m", "recommend": "approve", "findings": [{"id": "works-1", "status": "dropped", "why": "x"}]});
-        assert!(check_conclusion(&v, &ids).unwrap_err().ends_with("safe-1"));
-        assert!(check_conclusion(&v, &ids[..1]).is_ok());
+        assert!(check_conclusion(&v, &ids, &[]).unwrap_err().ends_with("safe-1"));
+        assert!(check_conclusion(&v, &ids[..1], &[]).is_ok());
+        assert!(check_conclusion(&v, &ids[..1], &["before-1".into()]).unwrap_err().ends_with("before-1"));
+    }
+
+    #[test]
+    fn a_second_review_asks_for_what_was_found() {
+        let mut old = done();
+        old.findings = vec![Finding { title: "Hours are rounded up".into(), ..finding(Weight::Blocker, "confirmed") }, finding(Weight::Blocker, "dropped")];
+        old.earlier = vec![Earlier { title: "Old one".into(), now: "open".into(), ..Default::default() }, Earlier { now: "solved".into(), ..Default::default() }];
+        let mut r = done();
+        r.follow(&old, Since { files: vec!["a.rs".into()], ..Default::default() });
+        assert_eq!(r.earlier.iter().map(|e| (e.id.as_str(), e.title.as_str())).collect::<Vec<_>>(), [("before-1", "Hours are rounded up"), ("before-2", "Old one")]);
+        r.earlier[0].now = "open".into();
+        assert_eq!(decide(&r, Choice::Approve, "", false).choice, Choice::RequestChanges);
+        assert!(to_fix(&r).unwrap().contains("Still open from before: Hours"));
+        r.earlier[0].now = "solved".into();
+        assert_eq!(decide(&r, Choice::Approve, "", false).choice, Choice::Approve);
+        let m = Material { house: House { instructions: "No new options.".into(), language: "German".into() }, ..Default::default() };
+        let (t, _) = material(&m, &[], &[], &[], r.since.as_ref().map(|s| (s, r.earlier.as_slice())), 1_000);
+        assert!(t.contains("id before-1 [blocker] Hours") && t.contains("No new options.") && t.contains("in German") && t.contains("another way than then: a.rs"));
+    }
+
+    #[test]
+    fn proposals_have_to_fit() {
+        let f = crate::diff::parse("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3,2 +3,3 @@\n one\n+two\n three\n");
+        assert_eq!(proposed(&f, "a.rs", 4, 4, "zwei\n").as_deref(), Some("zwei"));
+        for (p, a, b, t) in [("a.rs", 4, 4, "two"), ("a.rs", 4, 9, "x"), ("b.rs", 4, 4, "x"), ("a.rs", 0, 0, "x"), ("a.rs", 4, 4, "```\nx\n```")] {
+            assert!(proposed(&f, p, a, b, t).is_none(), "{p}:{a}-{b}");
+        }
     }
 
     #[test]
     fn large_files_are_named_instead_of_cut() {
         let line = |n: u32| crate::diff::Line { kind: '+', old: 0, new: n, text: "x".repeat(80) };
         let file = |p: &str, n: u32| File { path: p.into(), kind: "changed".into(), hunks: vec![crate::diff::Hunk { around: String::new(), lines: (1..=n).map(line).collect() }], ..Default::default() };
-        let m = Material { title: "T".into(), description: "D".into(), author: "ann".into(), newcomer: true, said: vec![], closes: vec![], failing: vec![], pictures: vec![], wish: String::new() };
-        let (t, shown) = material(&m, &[file("big.rs", 900), file("small.rs", 3), file("Cargo.lock", 200)], &[], &[], 20_000);
+        let m = Material { title: "T".into(), description: "D".into(), author: "ann".into(), newcomer: true, ..Default::default() };
+        let (t, shown) = material(&m, &[file("big.rs", 900), file("small.rs", 3), file("Cargo.lock", 200)], &[], &[], None, 20_000);
         assert_eq!(shown.into_iter().collect::<Vec<_>>(), ["small.rs"]);
         assert!(t.contains("read_diff") && t.contains("big.rs (+0 -0)") && t.contains("### small.rs") && t.contains("for the first time"));
     }

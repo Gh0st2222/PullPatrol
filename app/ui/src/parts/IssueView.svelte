@@ -2,7 +2,7 @@
   import { media } from '../lib/html';
   import { inline } from '../lib/md';
   import { app } from '../lib/store.svelte';
-  import { ago, axisAsk, axisName, gradeName, kindName, lookIssue, model, money, nextName, sentName, stageName } from '../lib/words';
+  import { ago, axisAsk, axisName, gradeName, kindName, lookIssue, model, money, nextName, sentName, standName, grab } from '../lib/words';
   import Icon from './Icon.svelte';
   import Lamps from './Lamps.svelte';
   import Prose from './Prose.svelte';
@@ -18,7 +18,7 @@
   const sort = $derived(['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE'].includes(app.repo?.permission ?? ''));
   const labels = $derived((t?.labels ?? []).filter((l) => !i?.labels.some((x) => x.name === l)));
   const effort: Record<string, string> = { small: 'Small', medium: 'Medium', large: 'Large' };
-  let sheet = $state<'comment' | 'close' | null>(null), text = $state(''), reason = $state('completed'), busy = $state(false), error = $state('');
+  let sheet = $state<'comment' | 'close' | null>(null), text = $state(''), kept = '', reason = $state('completed'), busy = $state(false), error = $state('');
   let last = 0;
   $effect(() => { if (app.sel.issues !== last) { last = app.sel.issues; sheet = null; } });
 
@@ -27,7 +27,9 @@
     sheet = s;
     error = '';
     reason = t?.next === 'close' && t.kind !== 'bug' || t?.twins.length ? 'not_planned' : 'completed';
-    text = look === 'fresh' && (s === 'comment' ? t!.next !== 'close' : t!.next === 'close') ? t!.draft : '';
+    kept = `${s}:${app.name}#${i!.number}`;
+    text = app.drafts[kept] ?? '';
+    if (!text) text = look === 'fresh' && (s === 'comment' ? t!.next !== 'close' : t!.next === 'close') ? t!.draft : '';
   }
   async function send() {
     busy = true;
@@ -37,6 +39,7 @@
       const { invoke } = await import('@tauri-apps/api/core');
       if (sheet === 'close') await invoke('close_issue', { repo: app.name, number, body: text, reason }); else await invoke('comment', { repo: app.name, number, body: text });
       app.say(sheet === 'close' ? `#${number} is closed.` : 'Your comment is on GitHub.');
+      app.keep(kept, null);
       sheet = null;
       app.after('issues', number);
     } catch (e) { error = String(e); }
@@ -74,7 +77,7 @@
   <div class="body">
     {#each t?.sent ?? [] as s}<p class="sent soft"><Icon name="check" size={13} />{sentName[s.what] ?? s.what} {ago(s.at)}</p>{/each}
     {#if w}
-      <button class="agent" onclick={() => { app.sel.agents = w.id; app.go('agents'); }}><Icon name="bolt" /><span class="grow"><b>{stageName[w.stage]}</b><small>An agent has this issue{w.pr_number ? `. Its pull request is #${w.pr_number}` : ''}</small></span><Icon name="right" size={14} /></button>
+      <button class="agent" onclick={() => { app.sel.agents = w.id; app.go('agents'); }}><Icon name="bolt" /><span class="grow"><b>{standName(w)}</b><small>An agent has this issue{w.pr_number ? `. Its pull request is #${w.pr_number}` : ''}</small></span><Icon name="right" size={14} /></button>
     {/if}
     {#if t && look === 'fresh'}
       <div class="verdict">
@@ -128,8 +131,7 @@
     <div class="back"><div class="sheet" role="dialog" aria-label={sheet === 'close' ? 'Close this issue' : 'Comment'} tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') sheet = null; if (e.key === 'Enter' && e.ctrlKey) send(); }}>
       <h2>{sheet === 'close' ? 'Close this issue' : 'Comment on this issue'}</h2>
       <p class="soft" style="margin: 2px 0 13px">#{i.number} {i.title}</p>
-      <!-- svelte-ignore a11y_autofocus -->
-      <textarea class="field" rows="7" autofocus bind:value={text} placeholder={sheet === 'close' ? 'Say why (optional)' : 'What do you want to say?'} aria-label="Message"></textarea>
+      <textarea class="field" rows="7" use:grab bind:value={text} oninput={() => app.keep(kept, text)} placeholder={sheet === 'close' ? 'Say why (optional)' : 'What do you want to say?'} aria-label="Message"></textarea>
       {#if sheet === 'close'}<div class="why" role="radiogroup" aria-label="Reason">{#each [['completed', 'It is done'], ['not_planned', "It won't be done"]] as [id, name]}<button role="radio" aria-checked={reason === id} class:on={reason === id} onclick={() => (reason = id)}>{name}</button>{/each}</div>{/if}
       {#if error}<p class="bad select" role="alert">{error}</p>{/if}
       <div class="acts" style="margin-top: 15px"><button class="btn main" disabled={busy || (sheet === 'comment' && !text.trim())} onclick={send}>{busy ? 'Sending' : sheet === 'close' ? 'Close issue' : 'Send comment'}</button><button class="btn" onclick={() => (sheet = null)}>Cancel</button><span class="faint grow">Posted to GitHub as {app.account.user}.</span></div>

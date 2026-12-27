@@ -166,11 +166,15 @@ pub async fn fetch(url: &str, only: Option<&crate::gh::Slug>) -> anyhow::Result<
 
 /// Makes room when the folder has grown too large.
 pub fn tidy() {
+    trim(KEEP);
+}
+
+pub fn trim(keep: u64) {
     let mut all: Vec<_> = std::fs::read_dir(folder()).into_iter().flatten().flatten().filter_map(|e| { let m = e.metadata().ok()?; Some((m.modified().ok()?, m.len(), e.path())) }).collect();
     let mut total: u64 = all.iter().map(|f| f.1).sum();
     all.sort();
     for (_, size, path) in all {
-        if total <= KEEP {
+        if total <= keep {
             break;
         }
         if std::fs::remove_file(path).is_ok() {

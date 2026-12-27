@@ -2,8 +2,9 @@
   import { shots } from '../lib/html';
   import { isPicture, isVideo, blob, media } from '../lib/html';
   import { app } from '../lib/store.svelte';
-  import type { Choice, Shot } from '../lib/types';
-  import { ago, look as see, many, sentName } from '../lib/words';
+  import type { Choice, DiffFile, Shot, Since } from '../lib/types';
+  import { ago, look as see, many, sentName, grab } from '../lib/words';
+  import Ask from './Ask.svelte';
   import Compose from './Compose.svelte';
   import Files from './Files.svelte';
   import Icon from './Icon.svelte';
@@ -14,7 +15,7 @@
   import Signs from './Signs.svelte';
   import Talk from './Talk.svelte';
 
-  type Tab = 'about' | 'files' | 'talk' | 'media';
+  type Tab = 'about' | 'files' | 'talk' | 'ask' | 'media';
   let tab = $state<Tab>('about');
   let sheet = $state<Choice | 'merge' | null>(null);
   let wish = $state(''), asking = $state(false);
@@ -26,7 +27,25 @@
   const open = $derived(p?.state === 'open');
   const push = $derived(['ADMIN', 'MAINTAIN', 'WRITE'].includes(app.repo?.permission ?? ''));
   const sort = $derived(push || app.repo?.permission === 'TRIAGE');
-  const base = $derived(r && r.head === p?.head ? r.base : '');
+  const base = $derived(app.base || (r && r.head === p?.head ? r.base : ''));
+  /** The version somebody has looked at before, if there are newer commits. */
+  const seen = $derived.by<{ head: string; by: string } | null>(() => {
+    if (!p) return null;
+    if (p.reviewed && p.reviewed !== p.head) return { head: p.reviewed, by: 'your review' };
+    if (r?.state === 'done' && r.head !== p.head) return { head: r.head, by: 'the AI looked' };
+    return r?.since && !r.since.lost && r.since.head !== p.head ? { head: r.since.head, by: 'the review before' } : null;
+  });
+  let newer = $state<{ key: string; since: Since; files: DiffFile[] } | null>(null), onlyNew = $state(false), looking = $state(false);
+  const newKey = $derived(p && seen ? `${app.name}#${p.number}:${seen.head}:${p.head}` : '');
+  async function showNew() {
+    onlyNew = true;
+    if (!seen || newer?.key === newKey) return;
+    looking = true;
+    const key = newKey, d = await app.since(seen.head);
+    looking = false;
+    if (d && key === newKey) newer = { key, ...d }; else onlyNew = false;
+  }
+  const marks = $derived(p ? app.remarks(app.lines(p.number)).length : 0);
   const pictures = $derived.by<Shot[]>(() => {
     if (!page) return [];
     const own = shots(page.html), talk = page.said.flatMap((s) => shots(s.html).map((x) => ({ ...x, name: x.name === 'Picture' || x.name === 'Video' ? `From ${s.author}` : x.name })));
@@ -34,11 +53,12 @@
     return [...own, ...talk, ...files].filter((s, i, all) => all.findIndex((x) => x.src === s.src) === i);
   });
   let last = 0;
-  $effect(() => { if (app.sel.pulls !== last) { last = app.sel.pulls; tab = 'about'; sheet = null; asking = false; wish = ''; } });
+  $effect(() => { if (app.sel.pulls !== last) { last = app.sel.pulls; tab = 'about'; sheet = null; asking = false; wish = ''; onlyNew = false; } });
 
-  function jump(path: string, line: number) { tab = 'files'; app.goto = { path, line }; }
+  function jump(path: string, line: number) { tab = 'files'; onlyNew = false; app.goto = { path, line }; }
   function review() { if (p && look !== 'running') app.review([p.number], wish.trim()); asking = false; wish = ''; }
   const act = (c: Choice | 'merge') => { if (p && open && !((c === 'approve' || c === 'request_changes') && p.mine)) sheet = c; };
+  async function again() { const n = p!.number; if ((await app.do('reopen', { repo: app.name, number: n })) !== undefined) { app.say(`#${n} is open again.`); app.after('pulls', n); } }
   function key(e: KeyboardEvent) {
     if (!p || e.ctrlKey || e.altKey || e.metaKey || app.sheet || app.gallery || document.querySelector('[role=dialog]') || /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test((e.target as HTMLElement).tagName)) return;
     const c = ({ a: 'approve', x: 'request_changes', c: 'comment' } as const)[e.key];
@@ -71,6 +91,7 @@
       <button role="tab" aria-selected={tab === 'about'} class:on={tab === 'about'} onclick={() => (tab = 'about')}>Overview</button>
       <button role="tab" aria-selected={tab === 'files'} class:on={tab === 'files'} onclick={() => (tab = 'files')}>Changes<small>{p.files}</small></button>
       <button role="tab" aria-selected={tab === 'talk'} class:on={tab === 'talk'} onclick={() => (tab = 'talk')}>Conversation<small>{page.said.length || ''}</small></button>
+      <button role="tab" aria-selected={tab === 'ask'} class:on={tab === 'ask'} title="Ask the AI about this change" onclick={() => (tab = 'ask')}>Ask<small>{(app.talk?.number === p.number && app.talk.turns.length) || ''}</small></button>
       {#if pictures.length}<button role="tab" aria-selected={tab === 'media'} class:on={tab === 'media'} title="Pictures and videos" onclick={() => (tab = 'media')}>Media<small>{pictures.length}</small></button>{/if}
     </div>
   </header>
@@ -94,10 +115,19 @@
     {:else if tab === 'files'}
       {#if app.diffTrouble}<div class="empty"><b>The changes couldn't be loaded</b><span class="select">{app.diffTrouble}</span></div>
       {:else if !app.files}<div class="wait"><i class="pulse"></i><i class="pulse"></i></div>
-      {:else}<Files files={app.files} findings={look === 'fresh' ? r!.findings : []} wires={app.wires} repo={app.name} before={base} after={p.head} />{/if}
+      {:else}
+        {#if seen || marks}<div class="scope">
+          {#if seen}<div class="seg" role="radiogroup" aria-label="Which changes"><button role="radio" aria-checked={!onlyNew} class:on={!onlyNew} onclick={() => (onlyNew = false)}>Everything</button><button role="radio" aria-checked={onlyNew} class:on={onlyNew} onclick={showNew}>New since {seen.by}</button></div>{/if}
+          {#if marks}<span class="soft">{many(marks, 'remark')} of yours {marks === 1 ? 'waits' : 'wait'}. {marks === 1 ? 'It goes' : 'They go'} along with your next {p.mine ? 'comment' : 'review or comment'}.</span>{/if}
+        </div>{/if}
+        {#if onlyNew && (looking || newer?.key !== newKey)}<p class="faint pulse">Comparing the two versions{app.fetching[app.name] ? `, ${app.fetching[app.name]}` : ''}</p>
+        {:else if onlyNew && newer && !newer.files.length}<div class="empty"><b>Nothing new in the change itself</b>There are other commits, but they change the same things in the same way.</div>
+        {:else}{#key onlyNew}<Files files={onlyNew && newer ? newer.files : app.files} findings={look === 'fresh' ? r!.findings : []} wires={onlyNew ? [] : app.wires} repo={app.name} before={onlyNew && seen ? seen.head : base} after={p.head} notes={open ? app.lines(p.number) : undefined} />{/key}{/if}
+      {/if}
     {:else if tab === 'talk'}
       {#if page.said.length}<Talk said={page.said} {jump} />{:else}<p class="faint">Nobody has said anything yet.</p>{/if}
       <Say number={p.number} kind="pulls" />
+    {:else if tab === 'ask'}{#key p.number}<Ask {page} />{/key}
     {:else}
       <div class="shots">
         {#each pictures as s, i}
@@ -114,7 +144,7 @@
     <footer>
       {#if look === 'running'}<button class="btn" onclick={() => app.do('stop', { id: r!.id })}><Icon name="stop" size={13} />Stop the review</button>
       {:else if asking}
-        <form onsubmit={(e) => { e.preventDefault(); review(); }}><!-- svelte-ignore a11y_autofocus --><input class="field" autofocus bind:value={wish} placeholder="What should they look at in particular?" onkeydown={(e) => e.key === 'Escape' && (asking = false)} /><button class="btn main">Review</button></form>
+        <form onsubmit={(e) => { e.preventDefault(); review(); }}><input class="field" use:grab bind:value={wish} placeholder="What should they look at in particular?" onkeydown={(e) => e.key === 'Escape' && (asking = false)} /><button class="btn main">Review</button></form>
       {:else}
         <span class="pair"><button class="btn" class:main={look === 'none' || look === 'old'} onclick={review} title="Review (R)">{look === 'none' ? 'Review' : 'Review again'}</button><button class="btn" class:main={look === 'none' || look === 'old'} aria-label="Review with a wish" title="Tell the reviewers what matters to you" onclick={() => (asking = true)}><Icon name="pencil" size={13} /></button></span>
       {/if}
@@ -127,11 +157,14 @@
         {#if push}<i class="bar"></i><button class="btn" disabled={p.draft || p.conflicts} title={p.draft ? 'It is still a draft' : p.conflicts ? 'It has conflicts' : 'Merge'} onclick={() => act('merge')}><Icon name="merge" size={14} />Merge</button>{/if}
       {/if}
     </footer>
+  {:else}
+    <footer><span class="grow soft">{p.state === 'merged' ? `This is part of ${p.base}.` : 'This was closed without being merged.'}</span>{#if p.state === 'closed' && (sort || p.mine)}<button class="btn" onclick={again}>Open it again</button>{/if}</footer>
   {/if}
   {#if sheet === 'merge'}<Merge {page} {r} {danger} close={() => (sheet = null)} />{:else if sheet}<Compose {page} choice={sheet} {r} {danger} close={() => (sheet = null)} />{/if}
 {/if}
 
 <style>
+  .scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px; margin-bottom: 14px; } .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; } .seg button { height: 29px; padding: 0 13px; color: var(--soft); } .seg .on { background: var(--press); color: var(--text); font-weight: 550; }
   .mid-page { margin: auto; max-width: 420px; }
   .wait { padding: 30px; } .wait i { display: block; height: 13px; border-radius: 5px; background: var(--hover); margin-bottom: 13px; width: 70%; } .wait i:first-child { height: 22px; width: 50%; }
   .none { display: flex; gap: 20px; padding: 20px; border: 1px solid var(--line); border-radius: 11px; margin-bottom: 22px; } .none h2 { font-size: 1.15em; } .none p { margin: 3px 0 13px; max-width: 62ch; }

@@ -1,4 +1,9 @@
-# PullPatrol
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/lockup-light.png">
+    <img alt="PullPatrol, the pull request companion" src="docs/brand/lockup-dark.png" width="520">
+  </picture>
+</h1>
 
 A Windows app that looks after the pull requests and issues of your GitHub repositories. AI reviewers read every change and explain it in plain words, agents fix issues and test the fix, and you decide with one click.
 
@@ -32,7 +37,20 @@ Some signs are found by plain code, before any AI: downloads that run at once, s
 
 **Approve**, **Request changes**, **Comment**, **Decline** and **Merge** are always at the bottom, and each has a key. The text for the author is already written, with remarks on the right lines. You read it, change it, and send it. Nothing is ever posted without your click.
 
+Click the plus sign next to a line to write a remark of your own, with other code if you like. The author can take suggested code over with one click, yours and the AI's. What you type is kept until you send it, also after closing the app.
+
+When the author pushes again, **New since your review** shows only what is new, and the next AI review says which earlier problems are solved. Under **Ask** you can ask the AI anything about the change. Only you see that.
+
 Select several pull requests, and they are reviewed together.
+
+## Everything that needs you, in one list
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/pictures/inbox-light.png">
+  <img alt="The inbox lists reviews to decide and new issues of all repositories, each with the reason why it is there." src="docs/pictures/inbox-dark.png">
+</picture>
+
+The inbox covers all your repositories: agents that wait for you, reviews to decide, your own pull requests with a problem, people who wait for an answer, and what is new. PullPatrol looks at GitHub every few minutes, and Windows tells you when a review is finished or an agent has a question. If you want, new pull requests of a repository are reviewed as they come in.
 
 ## Pictures and videos, right there
 
@@ -49,6 +67,8 @@ For issues the lamps say whether something is **Real**, **Clear** and **Fits** t
 
 Then give one or several to agents, bugs and feature requests alike. Each works in its own copy of the repository. It shows the problem with a test, fixes it, and runs the project's checks. The three reviewers look at the result, and what they confirm goes back to the agent once. You get the report, the changes, and a list of the commands that really ran. Send it back with a note, open the pull request, or throw it away.
 
+When reviewers comment on the pull request or a check fails, press **Continue**. The agent answers the comments you choose, repairs the checks, and you push the result. After the merge its copy is deleted.
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/pictures/agent-light.png">
   <img alt="An agent has fixed the issue Clock shows 24:00 instead of 00:00. The report says what was wrong, what changed and how it was tested. Below stands which commands really ran." src="docs/pictures/agent-dark.png">
@@ -56,10 +76,11 @@ Then give one or several to agents, bugs and feature requests alike. Each works 
 
 ## Start
 
-You need Windows 10 or 11, [Git](https://git-scm.com/downloads/win), [GitHub CLI](https://cli.github.com), and a key for an AI service, or models on your own computer with Ollama or LM Studio. There is no finished download yet, so [build it](docs/BUILDING.md) first. The first screen helps with the rest.
+You need Windows 10 or 11, [Git](https://git-scm.com/downloads/win), [GitHub CLI](https://cli.github.com), and a key for an AI service, or models on your own computer with Ollama or LM Studio. Get the installer from the [latest release](https://github.com/Gh0st2222/PullPatrol/releases/latest), or [build it yourself](docs/BUILDING.md). The installer isn't signed, so Windows may warn you: choose **More info** and **Run anyway**. The first screen helps with the rest.
 
 | Key | |
 |---|---|
+| `I` | Inbox |
 | `1` `2` `3` | Pull requests, issues, agents |
 | `J` `K` | Next and previous |
 | `R` | Review a pull request, look into an issue |
@@ -75,9 +96,11 @@ There is also `patrol` for the terminal, for example `patrol review owner/repo#1
 - **Your GitHub account.** PullPatrol works through `gh` and never sees your token.
 - **Reviews run nothing.** Reviewers only read. They have no terminal, no network and no way to post.
 - **Agents do run code.** To test a fix, an agent runs commands from the repository on your computer, with your rights. That isn't a sandbox. Risky commands ask first, and you can have every command ask.
+- **Costs.** Settings show what the AI has cost, by day, month and repository, and you can set a limit per month.
+- **Space on your drive.** Repositories are copied without their old file versions, and copies you haven't used for long go when a limit is reached. Settings show what takes how much, and a button cleans up. When you uninstall, tick **Delete the application data** and nothing stays.
 - **An AI can be wrong.** Three green lamps are advice, not a guarantee.
 
-This is the first version. It has no reviews that start by themselves, it can't change someone else's pull request, and it only knows GitHub and Windows.
+This is the first version. It can't change someone else's pull request, and it only knows GitHub and Windows.
 
 ## Licence
 

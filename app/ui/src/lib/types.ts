@@ -4,7 +4,7 @@ export type Choice = 'approve' | 'request_changes' | 'comment' | 'decline';
 export type Weight = 'note' | 'warning' | 'blocker';
 export interface Label { name: string; color: string }
 export interface Repo { name: string; about: string; private: boolean; branch: string; permission: string; viewer: string; merges: string[]; labels: Label[] }
-export interface Pull { number: number; title: string; url: string; state: string; draft: boolean; author: string; avatar: string; newcomer: boolean; mine: boolean; branch: string; base: string; head: string; decision: string; conflicts: boolean; checks: string; added: number; removed: number; files: number; comments: number; labels: Label[]; created: string; updated: string }
+export interface Pull { number: number; title: string; url: string; state: string; draft: boolean; author: string; avatar: string; newcomer: boolean; mine: boolean; branch: string; base: string; head: string; decision: string; conflicts: boolean; checks: string; added: number; removed: number; files: number; comments: number; labels: Label[]; created: string; updated: string; fork: boolean; asked: boolean; reviewed: string }
 export interface Issue { number: number; title: string; url: string; state: string; author: string; avatar: string; mine: boolean; labels: Label[]; assignees: string[]; comments: number; votes: number; pulls: number[]; created: string; updated: string }
 export interface Page<T> { items: T[]; next: string | null; total: number }
 export interface Said { author: string; avatar: string; role: string; kind: string; html: string; text: string; at: string; url: string; path: string; line: number }
@@ -15,19 +15,29 @@ export interface Wire { level: 'info' | 'caution' | 'danger'; title: string; exp
 export interface Line { kind: string; old: number; new: number; text: string }
 export interface DiffFile { path: string; from: string; kind: string; added: number; removed: number; binary: boolean; mode: string; hunks: { around: string; lines: Line[] }[] }
 export interface Axis { id: string; state: State; grade: Grade | null; headline: string; checked: string[]; step: string; steps: number; error: string }
-export interface Finding { id: string; axis: string; weight: Weight; title: string; explain: string; path: string; line: number; end: number; fix: string; status: string; why: string }
+export interface Finding { id: string; axis: string; weight: Weight; title: string; explain: string; path: string; line: number; end: number; fix: string; replace: string | null; status: string; why: string }
+/** A problem from the review before, and what became of it. */
+export interface Earlier { id: string; axis: string; weight: Weight; title: string; explain: string; path: string; line: number; now: string; why: string }
+export interface Since { head: string; at: number; files: string[]; gone: string[]; lost: boolean }
 export interface Brief { summary: string; adds: string[]; changes: string[]; removes: string[]; impact: string; try_it: string[]; mismatch: string }
 export interface Sent { what: string; at: number; url: string }
 export interface Usage { input: number; cached: number; output: number; cost: number }
-export interface Review { id: string; repo: string; number: number; work: string; title: string; base: string; head: string; started: number; finished: number; model: string; state: State; step: string; error: string; axes: Axis[]; findings: Finding[]; wires: Wire[]; rules: { path: string; about: string }[]; brief: Brief | null; verdict: { choice: Choice; why: string; held: string } | null; draft: string; unread: string[]; files: number; usage: Usage; sent: Sent[] }
+export interface Review { id: string; repo: string; number: number; work: string; title: string; base: string; head: string; started: number; finished: number; model: string; state: State; step: string; error: string; axes: Axis[]; findings: Finding[]; since: Since | null; earlier: Earlier[]; wires: Wire[]; rules: { path: string; about: string }[]; brief: Brief | null; verdict: { choice: Choice; why: string; held: string } | null; draft: string; unread: string[]; files: number; usage: Usage; sent: Sent[] }
 export interface Triage { id: string; repo: string; number: number; title: string; seen: string; started: number; finished: number; model: string; state: State; step: string; error: string; answers: { id: string; grade: Grade | null; why: string }[]; kind: string; summary: string; severity: string; effort: string; places: { path: string; line: number; why: string }[]; plan: string[]; missing: string[]; labels: string[]; twins: { number: number; title: string; why: string }[]; next: string; why: string; draft: string; usage: Usage; sent: Sent[] }
 export type Stage = 'queued' | 'preparing' | 'working' | 'checking' | 'ready' | 'nothing' | 'failed' | 'stopped' | 'opened';
-export interface Work { id: string; repo: string; issue: number; title: string; url: string; feature: boolean; stage: Stage; error: string; notes: string[]; dir: string; branch: string; base: string; from: string; head: string; session: string; model: string; report: string; ran: { about: string; command: string; ok: boolean; exit: number | null }[]; added: number; removed: number; files: string[]; review: string; rounds: number; pr_title: string; pr_body: string; pr_number: number; pr_url: string; cost: number; created: number; updated: number }
+export interface Work { id: string; repo: string; issue: number; title: string; url: string; feature: boolean; stage: Stage; error: string; notes: string[]; dir: string; branch: string; base: string; from: string; head: string; session: string; model: string; report: string; ran: { about: string; command: string; ok: boolean; exit: number | null }[]; added: number; removed: number; files: string[]; review: string; rounds: number; pr_title: string; pr_body: string; pr_number: number; pr_url: string; over: string; pushed: string; pr_news: string; more_title: string; more: string; cost: number; created: number; updated: number }
 export interface Ask { id: string; call: string; kind: string; title: string; detail: string; reason: string; view: any; always: string }
 export interface Call { id: string; name: string; args: string }
 export interface Entry { type: string; id: string; ts: number; text?: string; auto?: boolean; calls?: Call[]; call_id?: string; name?: string; ok?: boolean; output?: string; view?: any }
-export interface Choices { review_model: string; work_model: string; reviews: number; agents: number; self_review: boolean; send_back: boolean; assign: boolean; tell_issue: boolean; signature: boolean; pictures: boolean }
-export interface Settings { ready: boolean; model: string; effort: string; theme: string; text_size: number; choices: Choices; ghost: { id: string; name: string }[] }
+export interface Choices { review_model: string; work_model: string; reviews: number; agents: number; self_review: boolean; send_back: boolean; assign: boolean; tell_issue: boolean; signature: boolean; pictures: boolean; language: string; limit: number; watch: number; notify: boolean; updates: boolean; space: number; drop_branch: boolean }
+/** What is set for one repository. */
+export interface Own { instructions: string; auto: boolean; since: number }
+/** Something on a line that waits to be sent. `old` lines are ones the change removes. */
+export interface Remark { path: string; line: number; end: number; old: boolean; text: string; replace?: string | null }
+export interface Need { group: string; kind: 'pull' | 'issue' | 'work'; repo: string; number: number; work: string; title: string; why: string; bad: boolean; who: string; avatar: string; at: number }
+export interface Turn { id: string; ask: string; answer: string; state: State; step: string; error: string; at: number; head: string; cost: number }
+export interface Talk { repo: string; number: number; turns: Turn[] }
+export interface Settings { ready: boolean; model: string; effort: string; theme: string; text_size: number; choices: Choices; own: Record<string, Own>; allowed: Record<string, string[]>; ghost: { id: string; name: string }[] }
 export interface Service { id: string; name: string; about: string; url: string; api: 'chat' | 'responses' | 'messages'; keys: string; keyless: boolean; connected: boolean; own: boolean }
 export interface Model { id: string; name: string; context: number; vision: boolean; efforts: string[]; price_in: number; price_out: number; priced: boolean; featured: boolean }
 export interface Account { gh: boolean; git: boolean; user: string | null; trouble: string | null }

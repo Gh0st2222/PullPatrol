@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { app } from '../lib/store.svelte';
   import type { Work } from '../lib/types';
-  import { many, model } from '../lib/words';
+  import { many, model, grab } from '../lib/words';
   const c = untrack(() => app.settings!.choices);
   let assign = $state(c.assign), tell = $state(c.tell_issue), mode = $state('auto'), note = $state(''), busy = $state(false), error = $state('');
   const items = $derived(app.claims.map((n) => app.issues?.items.find((i) => i.number === n) ?? (app.issue?.issue.number === n ? app.issue.issue : { number: n, title: '' })));
@@ -26,8 +26,7 @@
   <h2>{items.length === 1 ? 'Give this issue to an agent' : `Give ${items.length} issues to agents`}</h2>
   <ul>{#each items as i}<li><span class="faint">#{i.number}</span> {i.title}</li>{/each}</ul>
   <p class="soft">{items.length === 1 ? 'The agent works' : `Each agent works on one issue, ${app.settings!.choices.agents} at a time,`} in a fresh copy of the repository. It shows the problem with a test, fixes it, and runs the project's checks. {app.settings!.choices.self_review ? 'Then the three reviewers look at the result.' : ''} You decide whether it becomes a pull request.</p>
-  <!-- svelte-ignore a11y_autofocus -->
-  <textarea class="field" rows="3" autofocus bind:value={note} placeholder={items.length === 1 ? 'Anything it should know? (optional)' : 'Anything they should know? (optional)'} aria-label="Note for the agent"></textarea>
+  <textarea class="field" rows="3" use:grab bind:value={note} placeholder={items.length === 1 ? 'Anything it should know? (optional)' : 'Anything they should know? (optional)'} aria-label="Note for the agent"></textarea>
   <h3>On GitHub, right away</h3>
   <button class="check" role="switch" aria-checked={assign} onclick={() => (assign = !assign)}><i class="sw" class:on={assign}></i><span>Assign {items.length === 1 ? 'the issue' : 'the issues'} to me<small>Others see that someone is on it</small></span></button>
   <button class="check" role="switch" aria-checked={tell} onclick={() => (tell = !tell)}><i class="sw" class:on={tell}></i><span>Post the comment “I'm working on this.”</span></button>
@@ -43,6 +42,6 @@
 
 <style>
   ul { list-style: none; margin: 7px 0 12px; padding: 0; max-height: 150px; overflow: auto; } li { padding: 2px 0; } textarea { margin-top: 13px; } h3 { font-size: 1em; margin: 15px 0 3px; } .check { width: 100%; }
-  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 13px; } .modes button { padding: 9px 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); } .modes button:hover { background: var(--hover); } .modes .on { border-color: var(--text); background: var(--press); }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 13px; } .modes button { padding: 9px 13px; border: 1px solid var(--line-strong); border-radius: var(--radius); } .modes button:hover { background: var(--hover); } .modes .on { border-color: var(--accent); background: var(--accent-wash); }
   .modes b { display: block; font-weight: 600; } .modes small { color: var(--soft); font-size: 0.94em; } .foot { font-size: 0.93em; margin-bottom: 14px; }
 </style>

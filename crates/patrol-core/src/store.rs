@@ -2,6 +2,7 @@
 
 use crate::gh::Repo;
 use crate::review::{Review, State};
+use crate::talk::Talk;
 use crate::triage::Triage;
 use crate::work::{Stage, Work};
 use ghost_core::config::write_atomic;
@@ -31,11 +32,37 @@ pub struct Choices {
     pub signature: bool,
     /// Show pictures from descriptions to a model that can see.
     pub pictures: bool,
+    /// The language of the reports. Empty for English.
+    pub language: String,
+    /// What the AI may cost in a calendar month, in dollars. 0 for no limit.
+    pub limit: f64,
+    /// Minutes between two looks at GitHub. 0 for only when asked.
+    pub watch: u32,
+    /// A Windows notification when something is finished or an agent has a question.
+    pub notify: bool,
+    /// Look once a day whether there is a newer version.
+    pub updates: bool,
+    /// How much of the drive PullPatrol may use, in gigabytes. 0 for no limit.
+    pub space: u32,
+    /// The merge dialog starts with deleting the branch.
+    pub drop_branch: bool,
+}
+
+/// What the user has set for one repository.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Own {
+    /// Goes into every review, every look into an issue, and every agent's task.
+    pub instructions: String,
+    /// New pull requests are reviewed without a click.
+    pub auto: bool,
+    /// When that was switched on. What is older waits for a click.
+    pub since: i64,
 }
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: true, pictures: true }
+        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: true, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, space: 5, drop_branch: true }
     }
 }
 
@@ -46,6 +73,10 @@ pub struct Book {
     /// The one that is open.
     pub open: String,
     pub choices: Choices,
+    /// By repository name.
+    pub own: BTreeMap<String, Own>,
+    /// What was put out of the inbox, with its state at that time.
+    pub aside: BTreeMap<String, String>,
 }
 
 fn file() -> PathBuf {
@@ -129,4 +160,39 @@ pub fn save_work(w: &Work) -> anyhow::Result<()> {
 }
 pub fn drop_work(id: &str) {
     let _ = std::fs::remove_file(home().join("works").join(format!("{id}.json")));
+}
+pub fn has_work(id: &str) -> bool {
+    home().join("works").join(format!("{id}.json")).exists()
+}
+pub fn drop_triage(repo: &str, number: u64) {
+    let _ = std::fs::remove_file(home().join("triage").join(format!("{}__{number}.json", repo.replace('/', "__").to_lowercase())));
+}
+
+pub fn talks() -> BTreeMap<Key, Talk> {
+    all::<Talk>("talks").into_iter().map(|mut t| {
+        for q in t.turns.iter_mut().filter(|q| q.state == State::Running) {
+            (q.state, q.error) = (State::Stopped, "PullPatrol was closed meanwhile.".into());
+        }
+        ((t.repo.clone(), t.number), t)
+    }).collect()
+}
+fn talk_name(repo: &str, number: u64) -> String {
+    format!("{}__{number}", repo.replace('/', "__").to_lowercase())
+}
+pub fn save_talk(t: &Talk) -> anyhow::Result<()> {
+    write("talks", &talk_name(&t.repo, t.number), t)
+}
+pub fn drop_talk(repo: &str, number: u64) {
+    let _ = std::fs::remove_file(home().join("talks").join(format!("{}.json", talk_name(repo, number))));
+}
+
+/// Unsent texts, by what they are for.
+pub type Drafts = BTreeMap<String, serde_json::Value>;
+
+pub fn drafts() -> Drafts {
+    read(home().join("drafts.json")).unwrap_or_default()
+}
+pub fn save_drafts(d: &Drafts) -> anyhow::Result<()> {
+    std::fs::create_dir_all(home())?;
+    write_atomic(&home().join("drafts.json"), &serde_json::to_vec(d)?)
 }

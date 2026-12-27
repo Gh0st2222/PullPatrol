@@ -78,6 +78,15 @@ fn count(part: &str) -> u32 {
     part.split_once(',').map_or(1, |(_, n)| n.parse().unwrap_or(0))
 }
 
+/// Files whose change is another one than in an earlier version, and files that aren't changed any more.
+/// `differ` are the files that differ between the two versions as they stand.
+pub fn moved(before: &[File], now: &[File], differ: &[String]) -> (Vec<String>, Vec<String>) {
+    let same = |a: &File, b: &File| a.kind == b.kind && a.binary == b.binary && a.mode == b.mode && a.deed() == b.deed() && !(a.binary && differ.contains(&a.path));
+    let new = now.iter().filter(|f| !before.iter().any(|b| b.path == f.path && same(b, f))).map(|f| f.path.clone()).collect();
+    let gone = before.iter().filter(|b| !now.iter().any(|f| f.path == b.path)).map(|b| b.path.clone()).collect();
+    (new, gone)
+}
+
 pub fn parse(text: &str) -> Vec<File> {
     let mut files: Vec<File> = vec![];
     let (mut old, mut new, mut left, mut right) = (0u32, 0u32, 0u32, 0u32);
@@ -173,6 +182,20 @@ impl File {
     pub fn shows(&self, line: u32) -> bool {
         self.hunks.iter().any(|h| h.lines.iter().any(|l| l.kind != '-' && l.new == line))
     }
+    pub fn shows_old(&self, line: u32) -> bool {
+        self.hunks.iter().any(|h| h.lines.iter().any(|l| l.kind == '-' && l.old == line))
+    }
+    /// The text of some lines after the change, if the diff shows all of them in one piece.
+    pub fn text_of(&self, from: u32, to: u32) -> Option<String> {
+        self.hunks.iter().find_map(|h| {
+            let l: Vec<&str> = h.lines.iter().filter(|l| l.kind != '-' && (from..=to).contains(&l.new)).map(|l| l.text.as_str()).collect();
+            (from > 0 && l.len() as u32 == to.saturating_sub(from) + 1).then(|| l.join("\n"))
+        })
+    }
+    /// What the change does to the file, without where it stands. The same after a rebase that changed nothing.
+    fn deed(&self) -> Vec<(char, &str)> {
+        self.hunks.iter().flat_map(|h| &h.lines).filter(|l| l.kind != ' ').map(|l| (l.kind, l.text.as_str())).collect()
+    }
     /// The two ends of a remark have to be in the same piece of the diff.
     pub fn shows_range(&self, from: u32, to: u32) -> bool {
         from < to && self.hunks.iter().any(|h| [from, to].iter().all(|n| h.lines.iter().any(|l| l.kind != '-' && l.new == *n)))
@@ -209,5 +232,15 @@ mod tests {
         assert!(f.shows(3) && f.shows(5) && f.shows(7) && !f.shows(8) && !f.shows(2));
         assert!(f.shows_range(3, 7) && !f.shows_range(3, 9) && !f.shows_range(5, 5));
         assert!(f.numbered().contains("    4 - -- two\n    4 + two\n"));
+    }
+
+    #[test]
+    fn finds_what_is_new_since_an_earlier_version() {
+        let p = |body: &str| parse(body);
+        let a = p("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3,2 +3,3 @@\n one\n+two\n three\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1,1 +1,2 @@\n x\n+y\ndiff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1,1 +1,2 @@\n x\n+y\n");
+        // The same change further down, another one in b.rs, and c.rs is as it was.
+        let b = p("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -30,2 +30,3 @@\n other\n+two\n three\ndiff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -1,1 +1,2 @@\n x\n+z\n");
+        assert_eq!(moved(&a, &b, &[]), (vec!["b.rs".to_string()], vec!["c.rs".to_string()]));
+        assert_eq!((a[0].text_of(3, 5).as_deref(), a[0].text_of(4, 4).as_deref(), a[0].text_of(4, 9)), (Some("one\ntwo\nthree"), Some("two"), None));
     }
 }

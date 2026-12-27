@@ -1,8 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Account, Ask, DiffFile, Entry, Issue, IssuePage, Model, Page, Pull, PullPage, Repo, Review, Service, Settings, Shot, Triage, Wire, Work } from './types';
+import type { Account, Ask, DiffFile, Entry, Issue, IssuePage, Model, Need, Own, Page, Pull, PullPage, Remark, Repo, Review, Service, Settings, Shot, Since, Talk, Triage, Wire, Work } from './types';
 
-export type View = 'pulls' | 'issues' | 'agents';
+export type View = 'inbox' | 'pulls' | 'issues' | 'agents';
+export type SettingsPage = 'ai' | 'work' | 'repo' | 'news' | 'money' | 'space' | 'look';
 type Log = { entries: Entry[]; asks: Ask[]; plan: { text: string; status: string }[]; running: { call: string; name: string; args: any } | null; text: string };
 
 class App {
@@ -47,6 +48,22 @@ class App {
   toast = $state<{ text: string; bad: boolean; id: number } | null>(null);
   closing = $state(0);
 
+  /** Everything that needs the user, from all repositories, and which of it is open. */
+  inbox = $state<Need[]>([]);
+  need = $state<Need | null>(null);
+  looked = $state({ at: 0, trouble: '' });
+  /** What a search on GitHub found. It stands in for the list until it is closed. */
+  found = $state<{ kind: 'pulls' | 'issues'; text: string; page: Page<any> | null; trouble: string } | null>(null);
+  /** The commit a change branched off from. */
+  base = $state('');
+  talk = $state<Talk | null>(null);
+  /** Unsent texts, by what they are for. They outlive a closed dialog and a restart. */
+  drafts = $state<Record<string, any>>({});
+  /** Downloads that run, by repository. */
+  fetching = $state<Record<string, string>>({});
+  update = $state<{ version: string; url: string } | null>(null);
+  page_of = $state<SettingsPage>('ai');
+
   ready = $derived(this.account.git && this.account.gh && !!this.account.user && !!this.settings?.ready && this.repos.length > 0);
   claims = $state<number[]>([]);
 
@@ -62,6 +79,7 @@ class App {
 
   async start() {
     await listen<any>('news', (e) => this.hear(e.payload));
+    await listen<any>('goto', (e) => this.follow(e.payload));
     await listen<number>('closing', (e) => (this.closing = e.payload));
     const b = await this.do<any>('boot');
     if (b) {
@@ -69,6 +87,7 @@ class App {
       this.version = b.version;
       this.repos = b.book.repos;
       this.works = b.works;
+      this.drafts = b.drafts;
       this.take(b.settings);
       this.name = b.book.open || b.book.repos[0]?.name || '';
     }
@@ -78,9 +97,28 @@ class App {
   take(s: Settings | undefined) {
     if (!s) return;
     this.settings = s;
-    document.documentElement.dataset.theme = s.theme === 'day' || s.theme === 'paper' ? 'day' : 'night';
+    this.dress();
     document.documentElement.style.setProperty('--fs', `${s.text_size || 14}px`);
   }
+  /** Night, day, or whatever Windows is set to. */
+  dress() {
+    const t = this.settings?.theme, day = t === 'system' ? matchMedia('(prefers-color-scheme: light)').matches : t === 'day' || t === 'paper';
+    document.documentElement.dataset.theme = day ? 'day' : 'night';
+  }
+  settle(page: SettingsPage) { this.page_of = page; this.sheet = 'settings'; }
+  async own(change: Partial<Own>) { this.take(await this.do<Settings>('set_own', { repo: this.name, own: { instructions: '', auto: false, since: 0, ...$state.snapshot(this.settings?.own[this.name] ?? {}), ...change } })); }
+
+  private saving: Record<string, ReturnType<typeof setTimeout>> = {};
+  /** Keeps an unsent text. Null forgets it. */
+  keep(key: string, value: any) {
+    const empty = value === null || value === '' || (Array.isArray(value) && !value.length);
+    if (empty) delete this.drafts[key]; else this.drafts[key] = value;
+    clearTimeout(this.saving[key]);
+    this.saving[key] = setTimeout(() => { delete this.saving[key]; invoke('draft', { key, value: empty ? null : $state.snapshot(this.drafts[key]) }).catch(() => {}); }, empty ? 0 : 300);
+  }
+  lines(number: number) { return `lines:${this.name}#${number}`; }
+  remarks(key: string): Remark[] { return this.drafts[key] ?? []; }
+
   async prefer(change: Record<string, unknown>) { this.take(await this.do<Settings>('prefer', { change })); }
   async loadServices() { this.services = (await this.do<Service[]>('services')) ?? []; }
   async loadModels() {
@@ -104,7 +142,42 @@ class App {
       this.works = this.works.filter((w) => w.id !== n.id);
       if (this.sel.agents === n.id) this.sel.agents = '';
     } else if (n.type === 'agent') this.step(n.event);
+    else if (n.type === 'talk') { if (this.talk?.repo === n.talk.repo && this.talk?.number === n.talk.number) this.talk = n.talk; }
+    else if (n.type === 'fetching') { if (n.how) this.fetching[n.repo] = n.how; else delete this.fetching[n.repo]; }
+    else if (n.type === 'update') this.update = { version: n.version, url: n.url };
+    else if (n.type === 'looked') this.catchUp(n);
+    if (n.type === 'work' || n.type === 'work_gone' || (n.type === 'review' && n.review.state !== 'running') || (n.type === 'agent' && ['ask', 'answered'].includes(n.event.kind))) this.sort();
   }
+  private sorting: ReturnType<typeof setTimeout> | undefined;
+  /** Asks for the inbox again, once for everything that happens at the same moment. */
+  sort() { clearTimeout(this.sorting); this.sorting = setTimeout(async () => { this.inbox = await invoke<Need[]>('inbox').catch(() => this.inbox); }, 250); }
+  /** GitHub was looked at. Lists change in place, and nothing is taken away from under somebody's hands. */
+  private catchUp(n: { at: number; trouble: string; changed: string[] }) {
+    this.looked = { at: n.at, trouble: n.trouble };
+    this.sort();
+    if (!n.changed.includes(this.name) || !this.pulls || !this.issues) return;
+    for (const kind of ['pulls', 'issues'] as const) if (this.shown[kind] === 'open' && !this.loading[kind]) this.load(kind, false, true);
+    if (document.querySelector('[role=dialog]')) return;
+    if (this.sel.pulls && this.page?.pull.state === 'open') this.openPull(this.sel.pulls, true);
+    if (this.sel.issues && this.issue?.issue.state === 'open') this.openIssue(this.sel.issues, true);
+  }
+  /** Goes to where a notification or a row of the inbox leads. */
+  async follow(to: { repo?: string; number?: number; work?: string; session?: string; kind?: string }) {
+    const w = this.works.find((w) => w.id === to.work || (to.session && w.session === to.session));
+    if (w) { this.sel.agents = w.id; this.go('agents'); return; }
+    if (!to.repo || !to.number) return;
+    await this.use(to.repo);
+    this.go(to.kind === 'issue' ? 'issues' : 'pulls');
+    if (to.kind === 'issue') this.openIssue(to.number); else this.openPull(to.number);
+  }
+  /** Opens a row of the inbox next to it. */
+  async tend(n: Need) {
+    this.need = n;
+    if (n.kind === 'work') { this.sel.agents = n.work; return; }
+    await this.use(n.repo);
+    if (n.kind === 'issue') this.openIssue(n.number); else this.openPull(n.number);
+  }
+  async aside(list: Need[]) { await this.do('put_aside', { keys: list.map((n) => `${n.repo}#${n.number}${n.work}`) }); if (this.need && list.includes(this.need)) this.need = null; this.sort(); }
   /** One thing an agent did. Asks are kept for all agents, the rest only for those that were opened. */
   private step(e: any) {
     let l = this.logs[e.session];
@@ -134,7 +207,8 @@ class App {
 
   // ---- lists
 
-  async load(kind: 'pulls' | 'issues', more = false) {
+  /** `quiet` keeps what is there until the answer comes, and also when none comes. */
+  async load(kind: 'pulls' | 'issues', more = false, quiet = false) {
     const repo = this.name, state = this.shown[kind], old = this[kind];
     this.loading[kind] = true;
     this.trouble[kind] = '';
@@ -142,14 +216,25 @@ class App {
       const p = await invoke<Page<any>>(kind, { repo, state, after: more ? old?.next : null });
       if (repo !== this.name || state !== this.shown[kind]) return;
       const items = more ? [...(old?.items ?? []), ...p.items.filter((x) => !old?.items.some((o: any) => o.number === x.number))] : p.items;
-      this[kind] = { ...p, items } as any;
+      // Pages that were loaded further down stay.
+      if (quiet && old && old.items.length > 50) this[kind] = { ...old, total: p.total, items: [...items, ...(old.items as any[]).slice(50).filter((o) => !items.some((x) => x.number === o.number))] } as any;
+      else this[kind] = { ...p, items } as any;
     } catch (e) {
-      if (repo === this.name) this.trouble[kind] = String(e);
+      if (repo === this.name && !quiet) this.trouble[kind] = String(e);
     }
     this.loading[kind] = false;
   }
+  async search(kind: 'pulls' | 'issues', text: string, more = false) {
+    const old = more ? this.found?.page : null, repo = this.name;
+    if (!more) this.found = { kind, text, page: null, trouble: '' };
+    try {
+      const p = await invoke<Page<any>>('search', { repo, pulls: kind === 'pulls', text, after: old?.next ?? null });
+      if (repo === this.name && this.found?.text === text && this.found.kind === kind) this.found.page = { ...p, items: [...(old?.items ?? []), ...p.items] };
+    } catch (e) { if (this.found?.text === text) this.found.trouble = String(e); }
+  }
   async reload() {
     const repo = this.name;
+    invoke('look_now').catch(() => {});
     this.load('pulls');
     this.load('issues');
     const o = await this.do<{ reviews: Review[]; triages: Triage[] }>('opinions', { repo });
@@ -165,7 +250,7 @@ class App {
     this.sheet = null;
     if (name === this.name) return;
     this.name = name;
-    this.pulls = this.issues = this.page = this.issue = this.files = null;
+    this.pulls = this.issues = this.page = this.issue = this.files = this.found = null;
     this.reviews = {};
     this.triages = {};
     this.marked = [];
@@ -182,8 +267,8 @@ class App {
     await this.use(r.name);
     return true;
   }
-  go(view: View) { this.view = view; this.marked = []; }
-  show(kind: 'pulls' | 'issues', state: string) { this.shown[kind] = state; this[kind] = null; this.marked = []; this.load(kind); }
+  go(view: View) { this.view = view; this.marked = []; this.found = null; }
+  show(kind: 'pulls' | 'issues', state: string) { this.shown[kind] = state; this[kind] = null; this.marked = []; this.found = null; this.load(kind); }
   mark(n: number) { this.marked = this.marked.includes(n) ? this.marked.filter((x) => x !== n) : [...this.marked, n]; }
 
   // ---- one of them
@@ -192,7 +277,7 @@ class App {
     if (!again && this.sel.pulls === number && this.page?.pull.number === number) return;
     this.sel.pulls = number;
     const repo = this.name, mine = () => repo === this.name && this.sel.pulls === number;
-    if (this.page?.pull.number !== number) { this.page = null; this.files = null; this.wires = []; this.goto = null; }
+    if (this.page?.pull.number !== number) { this.page = null; this.files = null; this.base = ''; this.wires = []; this.goto = null; this.talk = null; }
     this.pageTrouble = this.diffTrouble = '';
     try {
       const page = await invoke<PullPage>('pull', { repo, number });
@@ -200,8 +285,9 @@ class App {
       this.page = page;
       const i = this.pulls?.items.findIndex((p) => p.number === number) ?? -1;
       if (i >= 0) this.pulls!.items[i] = page.pull;
-      const d = await invoke<{ files: DiffFile[]; wires: Wire[] }>('pull_diff', { repo, page });
-      if (mine()) { this.files = d.files; this.wires = d.wires; }
+      if (!this.talk) invoke<Talk>('talk', { repo, number }).then((t) => { if (mine() && !this.talk) this.talk = t; }).catch(() => {});
+      const d = await invoke<{ base: string; files: DiffFile[]; wires: Wire[] }>('pull_diff', { repo, page });
+      if (mine()) { this.files = d.files; this.base = d.base; this.wires = d.wires; }
     } catch (e) {
       if (mine()) this.page ? (this.diffTrouble = String(e)) : (this.pageTrouble = String(e));
     }
@@ -226,7 +312,9 @@ class App {
   async after(kind: 'pulls' | 'issues', n: number) {
     await (kind === 'pulls' ? this.openPull(n, true) : this.openIssue(n, true));
     this.load(kind);
+    invoke('look_now').catch(() => {});
   }
+  since(from: string) { return this.do<{ since: Since; files: DiffFile[] }>('pull_since', { repo: this.name, number: this.page!.pull.number, base: this.page!.pull.base, from }); }
 
   async review(numbers: number[], wish = '') {
     if (!this.settings?.ready) return void (this.sheet = 'settings');

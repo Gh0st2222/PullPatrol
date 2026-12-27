@@ -1,4 +1,5 @@
 <script lang="ts">
+  import logo from './brand/logo.webp';
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import { app } from './lib/store.svelte';
@@ -14,7 +15,10 @@
   import Viewer from './parts/Viewer.svelte';
   import Welcome from './parts/Welcome.svelte';
 
-  onMount(() => { app.start().finally(() => requestAnimationFrame(() => invoke('ready'))); });
+  onMount(() => { matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => app.dress()); app.start().finally(() => requestAnimationFrame(() => invoke('ready'))); });
+
+  /** The inbox shows what was chosen there with the same views. */
+  const shows = $derived(app.view !== 'inbox' ? app.view : !app.need ? '' : app.need.kind === 'work' ? 'agents' : app.need.kind === 'issue' ? 'issues' : 'pulls');
 
   /** Links lead to the browser, pictures into the viewer. */
   function click(e: MouseEvent) {
@@ -39,6 +43,7 @@
     if (e.ctrlKey && e.key.toLowerCase() === 'r' || e.key === 'F5') { e.preventDefault(); return void (app.name && app.reload()); }
     if (e.ctrlKey || e.altKey || e.metaKey || app.sheet || app.gallery || document.querySelector('[role=dialog]') || /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(at.tagName)) return;
     if (e.key === '1' || e.key === '2' || e.key === '3') app.go((['pulls', 'issues', 'agents'] as const)[+e.key - 1]);
+    if (e.key === 'i') app.go('inbox');
     if (e.key === '/') { e.preventDefault(); document.querySelector<HTMLInputElement>('#find')?.focus(); }
   }
 </script>
@@ -55,7 +60,7 @@
         <Rail />
         <List />
         <section class="detail" aria-label="Details">
-          {#if app.view === 'pulls'}<PullView />{:else if app.view === 'issues'}<IssueView />{:else}<AgentView />{/if}
+          {#if shows === 'pulls'}<PullView />{:else if shows === 'issues'}<IssueView />{:else if shows === 'agents'}<AgentView />{:else}<div class="empty" style="margin: auto; max-width: 420px"><img src={logo} width="170" height="120" alt="" style="margin-bottom: 18px" /><b>Choose something</b>The inbox collects what waits for you in all your repositories. The check mark puts something aside until it changes.</div>{/if}
         </section>
       </main>
     {/if}

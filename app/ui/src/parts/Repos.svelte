@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { grab } from '../lib/words';
   import { onMount } from 'svelte';
   import { app } from '../lib/store.svelte';
   import type { Repo } from '../lib/types';
@@ -12,7 +13,9 @@
   // Any repository on GitHub can be typed in, not only the own ones.
   const typed = $derived(/^(https?:\/\/github\.com\/)?[\w.-]+\/[\w.-]+/i.test(find.trim()) && ![...here, ...rest].some((r) => r.name.toLowerCase() === q));
   async function add(name: string) { busy = name; if (await app.add(name)) find = ''; busy = ''; }
+  let leaving = $state('');
   async function remove(r: Repo) {
+    leaving = '';
     const b = await app.do<{ repos: Repo[]; open: string }>('remove_repo', { name: r.name });
     if (!b) return;
     app.repos = b.repos;
@@ -21,12 +24,12 @@
 </script>
 
 {#snippet body()}
-  <!-- svelte-ignore a11y_autofocus -->
-  <input class="field" autofocus bind:value={find} placeholder="Find one, or type owner/name" spellcheck="false" aria-label="Find a repository" onkeydown={(e) => { if (e.key === 'Enter') { if (here[0] && !typed) app.use(here[0].name); else if (typed) add(find.trim()); else if (rest[0]) add(rest[0].name); } }} />
+  <input class="field" use:grab bind:value={find} placeholder="Find one, or type owner/name" spellcheck="false" aria-label="Find a repository" onkeydown={(e) => { if (e.key === 'Enter') { if (here[0] && !typed) app.use(here[0].name); else if (typed) add(find.trim()); else if (rest[0]) add(rest[0].name); } }} />
   <div class="all">
     {#if typed}<button class="row" disabled={!!busy} onclick={() => add(find.trim())}><Icon name="plus" size={14} /><span class="grow">{busy ? 'Looking for it' : `Add ${find.trim()}`}</span></button>{/if}
     {#if !inline}{#each here as r (r.name)}
-      <div class="line"><button class="row" class:on={r.name === app.name} onclick={() => app.use(r.name)}><span class="grow cut"><b>{r.name}</b> <small>{r.about}</small></span></button><button class="icon" title="Take it off the list" aria-label="Take {r.name} off the list" onclick={() => remove(r)}><Icon name="close" size={13} /></button></div>
+      <div class="line"><button class="row" class:on={r.name === app.name} onclick={() => app.use(r.name)}><span class="grow cut"><b>{r.name}</b> <small>{r.about}</small></span></button><button class="icon" title="Take it off the list" aria-label="Take {r.name} off the list" onclick={() => (leaving = leaving === r.name ? '' : r.name)}><Icon name="close" size={13} /></button></div>
+      {#if leaving === r.name}<div class="leave"><span class="soft">Take it off the list? Its copy on this computer and the AI reviews of it are deleted. Nothing changes on GitHub.</span><button class="btn small danger" onclick={() => remove(r)}>Take it off</button><button class="btn small" onclick={() => (leaving = '')}>Keep it</button></div>{/if}
     {/each}{/if}
     {#if rest.length && !inline}<h3>Yours on GitHub</h3>{/if}
     {#each rest as m (m.name)}<button class="row" disabled={!!busy} onclick={() => add(m.name)}><span class="grow cut"><b>{m.name}</b> <small>{m.about ?? ''}</small></span><small>{busy === m.name ? 'Adding' : [m.pulls && `${m.pulls} pull requests`, m.issues && `${m.issues} issues`].filter(Boolean).join(', ')}</small></button>{/each}
@@ -41,5 +44,6 @@
 {/if}
 
 <style>
+  .leave { display: flex; align-items: center; gap: 8px; padding: 6px 9px 11px; } .leave span { flex: 1; } .leave .btn { flex: none; }
   .all { max-height: min(420px, 55vh); overflow: auto; margin-top: 8px; } .line { display: flex; align-items: center; gap: 3px; } .line .row { flex: 1; min-width: 0; } b { font-weight: 550; } small { color: var(--faint); } h3 { font-size: 0.95em; color: var(--soft); margin: 13px 9px 4px; }
 </style>

@@ -17,6 +17,17 @@ pub struct Remark {
     pub line: u32,
     pub end: u32,
     pub text: String,
+    /// The line is one that the change removes, counted as before the change.
+    pub old: bool,
+    /// New text for exactly these lines, which the author can take over with one click.
+    pub replace: Option<String>,
+}
+
+/// GitHub's own form for a proposal. The fence has to be longer than any inside of it.
+fn proposal(text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("\n\n{fence}suggestion\n{text}\n{fence}")
 }
 
 /// Sorts remarks into those GitHub can attach to a line, and the text for those it can't.
@@ -25,9 +36,11 @@ pub fn place(remarks: &[Remark], files: &[File]) -> (Vec<Value>, String) {
     for r in remarks {
         let f = files.iter().find(|f| f.path == r.path && !f.binary);
         let end = r.end.max(r.line);
+        let with = |exact: bool| match &r.replace { Some(t) if exact => format!("{}{}", r.text.trim_end(), proposal(t)), _ => r.text.clone() };
         match f {
-            Some(f) if r.line > 0 && f.shows_range(r.line, end) => on.push(json!({"path": r.path, "start_line": r.line, "start_side": "RIGHT", "line": end, "side": "RIGHT", "body": r.text})),
-            Some(f) if r.line > 0 && f.shows(r.line) => on.push(json!({"path": r.path, "line": r.line, "side": "RIGHT", "body": r.text})),
+            Some(f) if r.old && f.shows_old(r.line) => on.push(json!({"path": r.path, "line": r.line, "side": "LEFT", "body": r.text})),
+            Some(f) if !r.old && r.line > 0 && f.shows_range(r.line, end) => on.push(json!({"path": r.path, "start_line": r.line, "start_side": "RIGHT", "line": end, "side": "RIGHT", "body": with(true)})),
+            Some(f) if !r.old && r.line > 0 && f.shows(r.line) => on.push(json!({"path": r.path, "line": r.line, "side": "RIGHT", "body": with(end == r.line)})),
             _ => {
                 let at = match (r.path.is_empty(), r.line) { (true, _) => String::new(), (_, 0) => format!("`{}`: ", r.path), (_, n) => format!("`{}:{n}`: ", r.path) };
                 off.push_str(&format!("\n- {at}{}", r.text.trim().replace('\n', "\n  ")));
@@ -69,6 +82,19 @@ pub async fn merge(slug: &Slug, number: u64, seen: &str, how: &str) -> anyhow::R
     let v = rest("PUT", &format!("repos/{slug}/pulls/{number}/merge"), Some(json!({"sha": seen, "merge_method": how}))).await?;
     ensure!(v["merged"] == true, "GitHub didn't merge it. {}", s(&v["message"]));
     Ok(())
+}
+
+/// Deletes the branch of a merged pull request. Not when another one builds on it, because GitHub would close that.
+pub async fn drop_branch(slug: &Slug, branch: &str) -> anyhow::Result<()> {
+    let on_it = rest("GET", &format!("repos/{slug}/pulls?state=open&per_page=1&base={}", crate::gh::encode(branch)), None).await?;
+    if let Some(n) = on_it.as_array().and_then(|a| a.first()).and_then(|p| p["number"].as_u64()) {
+        bail!("Pull request #{n} builds on it.");
+    }
+    match rest("DELETE", &format!("repos/{slug}/git/refs/heads/{}", crate::gh::encode(branch)), None).await {
+        // The repository may do this by itself after a merge.
+        Err(e) if e.to_string().contains("Reference does not exist") => Ok(()),
+        done => done.map(|_| ()),
+    }
 }
 
 /// A comment on an issue or a pull request.
@@ -117,8 +143,17 @@ pub struct Offer<'a> {
     pub fork_of: Option<&'a str>,
 }
 
-/// Pushes the branch and opens a pull request.
-pub async fn offer(slug: &Slug, o: Offer<'_>) -> anyhow::Result<(u64, String)> {
+/// Pushes new commits to the branch of a pull request that is open already. Never over somebody else's.
+pub async fn push(dir: &Path, to: &str, branch: &str) -> anyhow::Result<()> {
+    let base = std::env::var("PULLPATROL_GIT").unwrap_or_else(|_| "https://github.com".into());
+    git_net(dir, &["push", "-q", "--", &format!("{base}/{to}.git"), &format!("HEAD:refs/heads/{branch}")]).await.map(|_| ()).map_err(|e| {
+        let e = e.to_string();
+        if ["fetch first", "non-fast-forward", "[rejected]"].iter().any(|w| e.contains(w)) { anyhow::anyhow!("Somebody else has pushed to this branch meanwhile. Let the agent go on once more, then it takes that in.") } else { anyhow::anyhow!("The commits couldn't be pushed. {e}") }
+    })
+}
+
+/// Pushes the branch and opens a pull request. Returns its number, its address and the repository the branch is in.
+pub async fn offer(slug: &Slug, o: Offer<'_>) -> anyhow::Result<(u64, String, String)> {
     ensure!(!o.title.trim().is_empty(), "Write a title first.");
     ensure!(o.branch != o.base, "The work is on {} itself. A pull request needs a branch of its own.", o.base);
     let base = std::env::var("PULLPATROL_GIT").unwrap_or_else(|_| "https://github.com".into());
@@ -141,7 +176,7 @@ pub async fn offer(slug: &Slug, o: Offer<'_>) -> anyhow::Result<(u64, String)> {
     };
     git_net(o.dir, &["push", "-q", "--", &format!("{base}/{to}.git"), &format!("HEAD:refs/heads/{}", o.branch)]).await.map_err(|e| anyhow::anyhow!("The branch couldn't be pushed. {e}"))?;
     let v = rest("POST", &format!("repos/{slug}/pulls"), Some(json!({"title": o.title.trim(), "head": from, "base": o.base, "body": o.body.trim(), "draft": o.draft, "maintainer_can_modify": true}))).await?;
-    Ok((v["number"].as_u64().unwrap_or(0), s(&v["html_url"])))
+    Ok((v["number"].as_u64().unwrap_or(0), s(&v["html_url"]), to))
 }
 
 #[cfg(test)]
@@ -151,12 +186,23 @@ mod tests {
     #[test]
     fn remarks_go_where_github_takes_them() {
         let files = crate::diff::parse("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3,3 +3,4 @@\n one\n+two\n three\n four\n");
-        let r = |path: &str, line, end, text: &str| Remark { path: path.into(), line, end, text: text.into() };
+        let r = |path: &str, line, end, text: &str| Remark { path: path.into(), line, end, text: text.into(), ..Default::default() };
         let (on, off) = place(&[r("a.rs", 4, 4, "here"), r("a.rs", 4, 6, "range"), r("a.rs", 4, 40, "too long"), r("a.rs", 90, 90, "far\naway"), r("b.rs", 0, 0, "file"), r("", 0, 0, "all")], &files);
         assert_eq!(on.len(), 3);
         assert_eq!((on[0]["line"].as_u64(), on[0]["start_line"].is_null()), (Some(4), true));
         assert_eq!((on[1]["start_line"].as_u64(), on[1]["line"].as_u64()), (Some(4), Some(6)));
         assert_eq!(on[2]["line"], 4);
         assert_eq!(off, "\n- `a.rs:90`: far\n  away\n- `b.rs`: file\n- all");
+    }
+
+    #[test]
+    fn proposals_only_stand_on_their_exact_lines() {
+        let files = crate::diff::parse("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3,4 +3,4 @@\n one\n-zwei\n+two\n three\n four\n");
+        let r = |line, end, old, replace: Option<&str>| Remark { path: "a.rs".into(), line, end, old, text: "Better".into(), replace: replace.map(Into::into) };
+        let (on, off) = place(&[r(4, 4, false, Some("2")), r(4, 40, false, Some("2")), r(4, 4, true, None), r(90, 90, false, Some("2")), r(4, 5, false, Some("a\n```\nb"))], &files);
+        assert_eq!(on[0]["body"], "Better\n\n```suggestion\n2\n```");
+        assert_eq!((on[1]["body"].as_str(), on[2]["side"].as_str(), on.len()), (Some("Better"), Some("LEFT"), 4));
+        assert_eq!(on[3]["body"], "Better\n\n````suggestion\na\n```\nb\n````");
+        assert!(off.contains("`a.rs:90`: Better") && !off.contains("suggestion"));
     }
 }

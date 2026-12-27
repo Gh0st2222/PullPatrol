@@ -14,8 +14,10 @@ use std::collections::{BTreeSet, HashMap};
 use tokio_util::sync::CancellationToken;
 
 const STEPS: usize = 40;
-/// From here on the model is told to come to an end.
-const SOON: usize = 32;
+/// From here on every answer says how many steps are left.
+const SOON: usize = 26;
+/// From here on there is nothing more to read, only the report to hand in. A large repository could keep a model reading forever.
+const LAST: usize = 34;
 
 pub fn user(text: impl Into<String>) -> Entry {
     with_pictures(text, vec![])
@@ -70,12 +72,13 @@ pub struct Desk<'a> {
     /// Shared by the runs that begin with the same text, so that the service finds them in its cache.
     pub session: &'a str,
     pub system: &'a str,
+    /// What all runs at this desk have used, also those that failed or were stopped.
+    pub spent: std::sync::Mutex<Usage>,
 }
 
 #[derive(Debug)]
 pub struct Done {
     pub report: Value,
-    pub usage: Usage,
     /// Changed files whose diff or content was read after the start.
     pub read: BTreeSet<String>,
     pub steps: u32,
@@ -90,10 +93,14 @@ pub fn add(to: &mut Usage, u: &Usage) {
 }
 
 impl Desk<'_> {
+    pub fn spent(&self) -> Usage {
+        self.spent.lock().unwrap().clone()
+    }
+
     /// Runs until the model hands in the report called `wanted`. `on` hears about each step, and once with "" when the first answer begins.
     pub async fn run(&self, mut entries: Vec<Entry>, all_tools: &[Value], wanted: &str, check: &(dyn Fn(&Value) -> Result<(), String> + Sync), cancel: &CancellationToken, on: &(dyn Fn(&str, u32) + Sync)) -> anyhow::Result<Done> {
         let (settings, model) = (self.engine.settings(), self.engine.model(self.model));
-        let (mut usage, mut read, mut seen, mut reminded) = (Usage::default(), BTreeSet::new(), HashMap::<String, u32>::new(), 0);
+        let (mut read, mut seen, mut reminded) = (BTreeSet::new(), HashMap::<String, u32>::new(), 0);
         for step in 0..STEPS {
             let begun = std::sync::atomic::AtomicBool::new(false);
             let reply = {
@@ -108,14 +115,14 @@ impl Desk<'_> {
                 };
                 self.engine.provider.stream(&r, cancel, &mut watch).await?
             };
-            add(&mut usage, &reply.usage);
+            add(&mut self.spent.lock().unwrap(), &reply.usage);
             anyhow::ensure!(!reply.stopped && !cancel.is_cancelled(), "Stopped.");
             let calls = reply.calls.clone();
             entries.push(Entry::Assistant { id: id("a"), ts: now_ms(), reasoning: reply.reasoning, text: reply.text.clone(), calls: calls.clone(), usage: reply.usage, stopped: false, think_ms: 0, native: reply.native });
             if calls.is_empty() {
                 // Some models write the report as text. If it holds, that is as good.
                 if let Some(v) = in_text(&reply.text).filter(|v| check(v).is_ok()) {
-                    return Ok(Done { report: v, usage, read, steps: step as u32 + 1 });
+                    return Ok(Done { report: v, read, steps: step as u32 + 1 });
                 }
                 reminded += 1;
                 anyhow::ensure!(reminded <= 3, "The model answered without handing in its report. Another model may do better.");
@@ -133,6 +140,7 @@ impl Desk<'_> {
                         }
                         Err(e) => (false, format!("The report isn't complete: {e}. Send it again.")),
                     },
+                    Ok(_) if step >= LAST => (false, format!("The time for looking is over. Call `{wanted}` now, with what you know, and say what you couldn't check.")),
                     Ok(v) => {
                         on(&describe(&c.name, &v), step as u32 + 1);
                         match self.call(&c.name, &v, &mut read).await {
@@ -145,13 +153,16 @@ impl Desk<'_> {
                 *again += 1;
                 anyhow::ensure!(*again < 6, "The model repeated the same step six times. Another model may do better.");
                 let mut out = if *again > 2 { format!("{out}\n\n[You already made this call. The answer won't change. Go on, or hand in your report.]") } else { out };
-                if step + 1 == SOON {
-                    out.push_str(&format!("\n\n[You have looked at a lot. Hand in your report with `{wanted}` within the next few steps, and say what you couldn't check.]"));
+                if (SOON..LAST).contains(&(step + 1)) {
+                    out.push_str(&format!("\n\n[You can look at things for {} more steps. Settle what matters most, then call `{wanted}`, and say what you couldn't check.]", LAST - step - 1));
                 }
                 entries.push(Entry::Tool { id: id("t"), ts: now_ms(), call_id: c.id.clone(), name: c.name.clone(), ok, output: out, images: vec![], view: Value::Null, ms: 0 });
             }
             if let Some(report) = finished {
-                return Ok(Done { report, usage, read, steps: step as u32 + 1 });
+                return Ok(Done { report, read, steps: step as u32 + 1 });
+            }
+            if step + 1 == LAST {
+                entries.push(user(format!("The time for looking is over. Call `{wanted}` now, with what you know. Say what you couldn't check.")));
             }
         }
         anyhow::bail!("The model looked around for {STEPS} steps without coming to a result.")

@@ -15,11 +15,11 @@ mkdirSync(home, { recursive: true }); writeFileSync(`${dir}/.pullpatrol-test`, '
 const world = build(dir, home, fake);
 const edit = (f) => { const w = JSON.parse(readFileSync(`${home}/gh.json`, 'utf8')); f(w); writeFileSync(`${home}/gh.json`, JSON.stringify(w)); };
 opts.world?.(edit);
-if (!opts.fresh) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [{ name: 'ann/tide-clock', about: 'Shows when the water is high', private: false, branch: 'main', permission: 'ADMIN', viewer: 'ann', merges: ['squash', 'merge', 'rebase'], labels: [['bug', 'd73a4a'], ['feature', 'a2eeef'], ['question', 'd876e3']].map(([name, color]) => ({ name, color })) }], open: 'ann/tide-clock', choices: opts.choices ?? {} }));
+if (!opts.fresh) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [{ name: 'ann/tide-clock', about: 'Shows when the water is high', private: false, branch: 'main', permission: 'ADMIN', viewer: 'ann', merges: ['squash', 'merge', 'rebase'], labels: [['bug', 'd73a4a'], ['feature', 'a2eeef'], ['question', 'd876e3']].map(([name, color]) => ({ name, color })) }], open: 'ann/tide-clock', choices: opts.choices ?? {}, ...opts.book }));
 if (opts.settings) writeFileSync(`${home}/settings.json`, JSON.stringify(opts.settings));
 // With options.real the window talks to GitHub itself, through the signed-in `gh`. Only for a repository made for tests.
 if (opts.real) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [], open: '', choices: {} }));
-const env = { ...process.env, PULLPATROL_QUIET: '1', PULLPATROL_HOME: home, PULLPATROL_GH: resolve('tests/fake-gh.cmd'), PULLPATROL_GIT: `${dir}/git`, PULLPATROL_MEDIA: `http://127.0.0.1:${fake}/media/`, GHOST_BASE_URL: `http://127.0.0.1:${fake}`, GHOST_API_KEY: 'test-key',
+const env = { ...process.env, PULLPATROL_QUIET: '1', PULLPATROL_HOME: home, PULLPATROL_GH: resolve('tests/fake-gh.cmd'), PULLPATROL_GIT: `file:///${dir}/git`, PULLPATROL_NOTICES: `${dir}/notices.txt`, ...(opts.watch ? { PULLPATROL_WATCH: String(opts.watch) } : {}), PULLPATROL_MEDIA: `http://127.0.0.1:${fake}/media/`, GHOST_BASE_URL: `http://127.0.0.1:${fake}`, GHOST_API_KEY: 'test-key',
   GIT_AUTHOR_NAME: 'Ann', GIT_AUTHOR_EMAIL: 'ann@example.com', GIT_COMMITTER_NAME: 'Ann', GIT_COMMITTER_EMAIL: 'ann@example.com', WEBVIEW2_USER_DATA_FOLDER: `${dir}/webview`,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion` };
 const model = spawn('node', ['tests/fake-model.mjs', String(fake)], { env: { ...process.env, FAKE_DELAY: process.env.FAKE_DELAY ?? '3' } });
@@ -27,6 +27,7 @@ if (opts.real) for (const k of ['PULLPATROL_GH', 'PULLPATROL_GIT', 'PULLPATROL_M
 // With options.live a real AI service answers. The script has to connect it, and it costs money.
 if (opts.live) for (const k of ['GHOST_BASE_URL', 'GHOST_API_KEY']) delete env[k];
 if (opts.author) [env.GIT_AUTHOR_NAME, env.GIT_AUTHOR_EMAIL] = [env.GIT_COMMITTER_NAME, env.GIT_COMMITTER_EMAIL] = opts.author;
+Object.assign(env, opts.env?.(dir));
 let app = spawn(resolve(exe), [], { env, stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws, id = 0; const wait = new Map(), errors = [];
@@ -55,7 +56,7 @@ async function attach() {
 }
 const codes = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39 };
 export const t = {
-  dir, home, world, edit, sleep, send, errors, port: fake,
+  dir, home, world, env, edit, sleep, send, errors, port: fake,
   js: async (code) => { const r = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'failed: ' + code); return r.result.value; },
   until: async (code, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await t.js(`!!(${code})`)) return true; await sleep(60); } t.check('waiting for ' + code, false); return false; },
   sees: (text, ms) => t.until(`document.body.innerText.includes(${JSON.stringify(text)})`, ms),
@@ -70,6 +71,13 @@ export const t = {
   /** Everything that was changed on GitHub so far. */
   posted: () => existsSync(`${home}/gh.log`) ? readFileSync(`${home}/gh.log`, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [],
   restart: async () => { app.kill(); await sleep(900); app = spawn(resolve(exe), [], { env, stdio: 'ignore' }); await attach(); await t.until("document.querySelector('main, .page')"); },
+  /** Notifications Windows would have shown. */
+  notices: () => existsSync(`${dir}/notices.txt`) ? readFileSync(`${dir}/notices.txt`, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [],
+  /** Whether the model was ever sent this text. */
+  told: async (x) => (await fetch(`http://127.0.0.1:${fake}/told/${encodeURIComponent(x)}`)).text().then((r) => r === 'yes'),
+  /** Without the made-up screen, to see what the window really measures. */
+  real: () => send('Emulation.clearDeviceMetricsOverride'),
+  lost: (x) => fetch(`http://127.0.0.1:${fake}/lost/${encodeURIComponent(x)}`),
   down: (x) => fetch(`http://127.0.0.1:${fake}/down/${x ? 1 : 0}`),
   speed: (x) => fetch(`http://127.0.0.1:${fake}/speed/${x}`),
   bad: 0,

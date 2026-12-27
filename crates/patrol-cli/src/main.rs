@@ -78,14 +78,15 @@ async fn run(cmd: &str, on: &str, rest: &str, json: bool) -> anyhow::Result<i32>
             let (slug, n) = place(on)?;
             let patrol = Patrol::new(Arc::new(|_| {}));
             let page = gh::pull_page(&slug, n).await?;
-            let files = patrol.pull_diff(&slug, n, &page.pull.base, &page.pull.head).await?;
-            let wires = patrol.wires(&files, &page);
+            let change = patrol.pull_diff(&slug, n, &page.pull.base, &page.pull.head).await?;
+            let files = &change.files;
+            let wires = patrol.wires(files, &page);
             if json {
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"pull": page.pull, "files": *files, "wires": wires}))?);
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"pull": page.pull, "files": files, "wires": wires}))?);
                 return Ok(0);
             }
             println!("{}\n", page.pull.title);
-            for f in files.iter() {
+            for f in files {
                 println!("  {:<8} +{:<5} -{:<5} {}", f.kind, f.added, f.removed, f.path);
             }
             println!();

@@ -48,6 +48,7 @@ export function build(dir, home, port) {
   git('checkout', '-q', 'main');
   mkdirSync(dirname(bare), { recursive: true });
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  for (const k of ['allowFilter', 'allowAnySHA1InWant']) execFileSync('git', ['-C', bare, 'config', `uploadpack.${k}`, 'true']);
   git('push', '-q', bare, 'main:main', ...Object.keys(heads).map((n) => `p${n}:refs/pull/${n}/head`));
   rmSync(work, { recursive: true, force: true, maxRetries: 5 });
 
@@ -56,7 +57,7 @@ export function build(dir, home, port) {
   const all = { bug: label('bug', 'd73a4a'), feature: label('feature', 'a2eeef'), question: label('question', 'd876e3'), docs: label('docs', '0075ca'), good: label('good first issue', '7057ff') };
   const count = (n) => ({ totalCount: n }), nodes = (...n) => ({ nodes: n });
   const url = (kind, n) => `https://github.com/ann/tide-clock/${kind}/${n}`;
-  const run = (name, conclusion) => ({ name, status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, detailsUrl: 'https://github.com/ann/tide-clock/actions' });
+  const run = (name, conclusion) => ({ name, status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, detailsUrl: `https://github.com/ann/tide-clock/actions/runs/7/job/${name.length}7` });
   const p = (n, title, by, h, more = {}) => {
     const checks = more.checks ?? [run('test', 'SUCCESS')], state = checks.some((c) => c.conclusion === 'FAILURE') ? 'FAILURE' : checks.length ? 'SUCCESS' : null;
     delete more.checks;
@@ -67,7 +68,7 @@ export function build(dir, home, port) {
   const says = (by, text, h, role = 'NONE') => ({ author: face(by), authorAssociation: role, body: text, bodyHTML: `<p>${text}</p>`, createdAt: ago(h), url: url('issues', 1) });
 
   const world = {
-    viewer: 'ann', bare, next: 40,
+    viewer: 'ann', bare, base, next: 40,
     repos: [
       { nameWithOwner: 'ann/tide-clock', description: 'Shows when the water is high', isPrivate: false, viewerPermission: 'ADMIN', mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true, defaultBranchRef: { name: 'main' }, labels: { nodes: Object.values(all) }, pullRequests: count(4), issues: count(5) },
       { nameWithOwner: 'ann/harbour-map', description: 'Charts for small harbours', isPrivate: true, viewerPermission: 'ADMIN', mergeCommitAllowed: true, squashMergeAllowed: false, rebaseMergeAllowed: false, defaultBranchRef: { name: 'main' }, labels: { nodes: [] }, pullRequests: count(0), issues: count(0) },
@@ -94,5 +95,16 @@ export function build(dir, home, port) {
     ],
   };
   writeFileSync(`${home}/gh.json`, JSON.stringify(world));
-  return { heads, base, bare: resolve(bare) };
+  /** Somebody pushes more to a pull request. Returns the new commit. */
+  const push = (n, message, change, to_ = `refs/pull/${n}/head`) => {
+    const to = `${dir}/more`;
+    rmSync(to, { recursive: true, force: true });
+    execFileSync('git', ['clone', '-q', '-c', 'core.autocrlf=false', bare, to], { stdio: 'ignore' });
+    const g = (...a) => execFileSync('git', [...who, ...a], { cwd: to, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    g('fetch', '-q', 'origin', to_); g('checkout', '-q', 'FETCH_HEAD');
+    for (const [path, [a, b]] of Object.entries(change)) { const t = readFileSync(`${to}/${path}`, 'utf8'); if (!t.includes(a)) throw new Error(`${path} lacks ${a}`); writeFileSync(`${to}/${path}`, t.replace(a, b)); }
+    g('commit', '-qam', message); g('push', '-q', 'origin', `HEAD:${to_}`);
+    return g('rev-parse', 'HEAD');
+  };
+  return { heads, base, bare: resolve(bare), push };
 }

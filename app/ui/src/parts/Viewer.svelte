@@ -102,6 +102,6 @@
   img { display: block; max-width: none; background: repeating-conic-gradient(var(--raise) 0 25%, var(--bg) 0 50%) 0 0 / 20px 20px; user-select: none; } .big img { image-rendering: pixelated; }
   .over { position: relative; } .top { position: absolute; inset: 0; } .over b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); }
   video { max-width: calc(100vw - 40px); max-height: calc(100vh - 130px); background: #000; border-radius: 6px; }
-  .cutter { display: flex; align-items: center; justify-content: center; gap: 12px; height: 46px; color: var(--soft); } .cutter input { width: min(420px, 50vw); accent-color: var(--text); }
+  .cutter { display: flex; align-items: center; justify-content: center; gap: 12px; height: 46px; color: var(--soft); } .cutter input { width: min(420px, 50vw); accent-color: var(--brand); }
   .step { position: absolute; top: 50%; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--float); border: 1px solid var(--line-strong); } .step:hover { background: var(--hover); } .l { left: 16px; } .r { right: 16px; }
 </style>

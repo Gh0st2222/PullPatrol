@@ -43,6 +43,8 @@ The last one builds a small Git repository with good, bad and hostile pull reque
 
 `node tests/playground.mjs owner/repo C:/some/empty/folder` fills an empty repository of yours, with Actions switched off, with the same pull requests and issues, for trying things on the real GitHub.
 
+`node tools/licences.mjs` writes `THIRD-PARTY.txt` again after a dependency has changed. With `check` behind it, it only says whether the file is up to date.
+
 These variables help with tests:
 
 | Variable | |
@@ -50,4 +52,6 @@ These variables help with tests:
 | `PULLPATROL_HOME` | Another folder for everything PullPatrol keeps |
 | `PULLPATROL_GH`, `PULLPATROL_GIT` | Another `gh`, and a folder with repositories to clone from instead of GitHub |
 | `PULLPATROL_QUIET` | Keeps the window off the screen |
+| `PULLPATROL_WATCH` | Seconds between two looks at GitHub |
+| `PULLPATROL_NOTICES` | A file that gets the notifications instead of Windows |
 | `GHOST_BASE_URL`, `GHOST_API_KEY` | Another address and key for the AI service |

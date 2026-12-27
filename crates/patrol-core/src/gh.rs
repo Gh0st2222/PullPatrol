@@ -122,6 +122,12 @@ pub struct Pull {
     pub labels: Vec<Label>,
     pub created: String,
     pub updated: String,
+    /// The branch is in another repository.
+    pub fork: bool,
+    /// The signed-in account was asked for a review.
+    pub asked: bool,
+    /// The commit this account last wrote a review for.
+    pub reviewed: String,
 }
 
 /// A row in the list of issues.
@@ -144,6 +150,9 @@ pub struct Issue {
     pub pulls: Vec<u64>,
     pub created: String,
     pub updated: String,
+    /// Who wrote the newest comment, and what they are to the project.
+    pub last_by: String,
+    pub last_role: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -321,7 +330,7 @@ fn login(v: &Value) -> String {
     v["login"].as_str().unwrap_or("ghost").to_string()
 }
 
-const PULL: &str = "number title url state isDraft author{login avatarUrl(size:64)} authorAssociation viewerDidAuthor headRefName baseRefName headRefOid mergeable reviewDecision additions deletions changedFiles comments{totalCount} labels(first:12){nodes{name color}} createdAt updatedAt commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}";
+const PULL: &str = "number title url state isDraft author{login avatarUrl(size:64)} authorAssociation viewerDidAuthor headRefName baseRefName headRefOid mergeable reviewDecision additions deletions changedFiles comments{totalCount} labels(first:12){nodes{name color}} createdAt updatedAt commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}} isCrossRepository viewerLatestReview{commit{oid}} viewerLatestReviewRequest{id}";
 
 fn pull(v: &Value) -> Pull {
     let rollup = v["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str();
@@ -348,6 +357,9 @@ fn pull(v: &Value) -> Pull {
         labels: labels(&v["labels"]),
         created: s(&v["createdAt"]),
         updated: s(&v["updatedAt"]),
+        fork: v["isCrossRepository"] == true,
+        asked: v["viewerLatestReviewRequest"].is_object(),
+        reviewed: s(&v["viewerLatestReview"]["commit"]["oid"]),
     }
 }
 
@@ -364,7 +376,7 @@ pub async fn pulls(slug: &Slug, state: &str, after: Option<&str>) -> anyhow::Res
     Ok(page(&d["repository"]["pullRequests"], pull))
 }
 
-const ISSUE: &str = "number title url state author{login avatarUrl(size:64)} viewerDidAuthor assignees(first:8){nodes{login}} comments{totalCount} reactions(content:THUMBS_UP){totalCount} labels(first:12){nodes{name color}} createdAt updatedAt closedByPullRequestsReferences(first:5,includeClosedPrs:false){nodes{number}}";
+const ISSUE: &str = "number title url state author{login avatarUrl(size:64)} viewerDidAuthor assignees(first:8){nodes{login}} comments{totalCount} reactions(content:THUMBS_UP){totalCount} labels(first:12){nodes{name color}} createdAt updatedAt closedByPullRequestsReferences(first:5,includeClosedPrs:false){nodes{number}} newest:comments(last:1){nodes{author{login} authorAssociation}}";
 
 fn issue(v: &Value) -> Issue {
     Issue {
@@ -382,6 +394,8 @@ fn issue(v: &Value) -> Issue {
         pulls: list(&v["closedByPullRequestsReferences"]).iter().map(|p| n(&p["number"])).collect(),
         created: s(&v["createdAt"]),
         updated: s(&v["updatedAt"]),
+        last_by: list(&v["newest"]).first().map(|c| login(&c["author"])).unwrap_or_default(),
+        last_role: list(&v["newest"]).first().map(|c| s(&c["authorAssociation"])).unwrap_or_default(),
     }
 }
 
@@ -390,6 +404,80 @@ pub async fn issues(slug: &Slug, state: &str, after: Option<&str>) -> anyhow::Re
     let q = format!("query($o:String!,$n:String!,$a:String){{repository(owner:$o,name:$n){{issues(first:50,after:$a,states:[{states}],orderBy:{{field:UPDATED_AT,direction:DESC}}){{totalCount pageInfo{{hasNextPage endCursor}} nodes{{{ISSUE}}}}}}}}}");
     let d = graphql(&q, json!({"o": slug.owner, "n": slug.name, "a": after})).await?;
     Ok(page(&d["repository"]["issues"], issue))
+}
+
+/// What is open in a repository right now, for the watch over all of them.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Now {
+    pub name: String,
+    pub permission: String,
+    pub pulls: Vec<Pull>,
+    pub issues: Vec<Issue>,
+}
+
+/// The newest open pull requests and issues of several repositories in one question. Those this account can't see any more are left out.
+pub async fn overview(all: &[Slug]) -> anyhow::Result<Vec<Now>> {
+    // The names are checked, so they can stand in the text.
+    let parts: Vec<String> = all.iter().enumerate().map(|(i, r)| format!("r{i}:repository(owner:\"{}\",name:\"{}\"){{nameWithOwner viewerPermission pullRequests(first:50,states:[OPEN],orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{{PULL}}}}} issues(first:50,states:[OPEN],orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{{ISSUE}}}}}}}", r.owner, r.name)).collect();
+    let d = graphql(&format!("query{{{}}}", parts.join(" ")), json!({})).await?;
+    Ok((0..all.len()).map(|i| &d[format!("r{i}")]).filter(|r| r.is_object()).map(|r| Now { name: s(&r["nameWithOwner"]), permission: s(&r["viewerPermission"]), pulls: list(&r["pullRequests"]).iter().map(pull).collect(), issues: list(&r["issues"]).iter().map(issue).collect() }).collect())
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(untagged)]
+pub enum Found {
+    Pulls(Page<Pull>),
+    Issues(Page<Issue>),
+}
+
+/// Words for GitHub's search. It stays in this repository, whatever is typed.
+fn terms(slug: &Slug, pulls: bool, text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().filter(|w| !["repo:", "org:", "user:", "is:pr", "is:issue", "type:"].iter().any(|p| w.trim_start_matches('-').to_lowercase().starts_with(p))).collect();
+    format!("repo:{slug} is:{} sort:updated-desc {}", if pulls { "pr" } else { "issue" }, words.join(" "))
+}
+
+/// Looks through all pull requests or issues of a repository, open or not, with everything GitHub's own search understands.
+pub async fn search(slug: &Slug, pulls: bool, text: &str, after: Option<&str>) -> anyhow::Result<Found> {
+    ensure!(!text.trim().is_empty(), "Write what to look for.");
+    let what = if pulls { format!("... on PullRequest{{{PULL}}}") } else { format!("... on Issue{{{ISSUE}}}") };
+    let q = format!("query($q:String!,$a:String){{search(query:$q,type:ISSUE,first:25,after:$a){{totalCount:issueCount pageInfo{{hasNextPage endCursor}} nodes{{{what}}}}}}}");
+    let d = graphql(&q, json!({"q": terms(slug, pulls, text), "a": after})).await?;
+    Ok(if pulls { Found::Pulls(page(&d["search"], pull)) } else { Found::Issues(page(&d["search"], issue)) })
+}
+
+/// Percent signs for a part of an address.
+pub fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Where a change branched off, as GitHub sees it.
+pub async fn fork_point(slug: &Slug, number: u64, base: &str, head: &str) -> anyhow::Result<String> {
+    let common = async |a: &str| anyhow::Ok(s(&rest("GET", &format!("repos/{slug}/compare/{}...{head}?per_page=1", encode(a)), None).await?["merge_base_commit"]["sha"]));
+    let mut sha = common(base).await?;
+    if sha == head {
+        // It was merged, so the branch has all of it. GitHub remembers where the branch stood before.
+        let was = s(&rest("GET", &format!("repos/{slug}/pulls/{number}"), None).await?["base"]["sha"]);
+        sha = common(&was).await?;
+    }
+    ensure!(!sha.is_empty(), "GitHub didn't say where the change begins.");
+    Ok(sha)
+}
+
+/// The part of a failed check's log that says what went wrong. None if there is no log to read.
+pub async fn failure(slug: &Slug, check: &Check) -> Option<String> {
+    let job: String = check.url.split("/job/").nth(1)?.chars().take_while(char::is_ascii_digit).collect();
+    if job.is_empty() {
+        return None;
+    }
+    let log = raw(&format!("repos/{slug}/actions/jobs/{job}/logs"), "application/vnd.github+json").await.ok()?;
+    Some(tail_of(&String::from_utf8_lossy(&log)))
+}
+
+/// The lines before the last error. Each line of GitHub's logs begins with a long time stamp.
+fn tail_of(log: &str) -> String {
+    let lines: Vec<&str> = log.lines().map(|l| match l.split_once(' ') { Some((t, rest)) if t.len() > 20 && t.ends_with('Z') => rest, _ => l }).filter(|l| !l.starts_with("##[group]") && !l.starts_with("##[endgroup]")).collect();
+    let end = lines.iter().rposition(|l| l.starts_with("##[error]")).map_or(lines.len(), |i| i + 1);
+    ghost_core::util::clip_middle(&lines[end.saturating_sub(120)..end].join("\n"), 9_000)
 }
 
 const SAID: &str = "author{login avatarUrl(size:64)} authorAssociation body bodyHTML createdAt url";
@@ -482,6 +570,19 @@ mod tests {
         assert!(p.newcomer && p.conflicts && !p.mine && p.labels[0].name == "bug");
         let c = checks(&json!({"nodes": [{"name": "test", "status": "COMPLETED", "conclusion": "TIMED_OUT"}, {"name": "lint", "status": "QUEUED"}, {"context": "deploy", "state": "SUCCESS", "targetUrl": "u"}]}));
         assert_eq!(c.iter().map(|c| c.state.as_str()).collect::<Vec<_>>(), ["bad", "run", "ok"]);
+    }
+
+    #[test]
+    fn a_search_stays_in_its_repository() {
+        let r = Slug::parse("ann/tide-clock").unwrap();
+        assert_eq!(terms(&r, true, " high repo:evil/x -org:evil water is:issue label:bug "), "repo:ann/tide-clock is:pr sort:updated-desc high water label:bug");
+        assert_eq!(encode("feature/a#b c"), "feature/a%23b%20c");
+    }
+
+    #[test]
+    fn logs_end_at_the_error() {
+        let t = tail_of("2026-12-26T10:00:00.1234567Z ##[group]Run npm test\n2026-12-26T10:00:01.1234567Z not ok 1\n2026-12-26T10:00:02.1234567Z ##[error]Process completed with exit code 1.\n2026-12-26T10:00:03.1234567Z Cleaning up\n");
+        assert_eq!(t, "not ok 1\n##[error]Process completed with exit code 1.");
     }
 
     #[test]

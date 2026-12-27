@@ -2,6 +2,7 @@
   import type { Review } from '../lib/types';
   import { ago, axisAsk, axisName, choiceName, many, model, money, took, type Look } from '../lib/words';
   import { inline } from '../lib/md';
+  import { app } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import Lamps from './Lamps.svelte';
   /** What the reviewers and the lead found, in the order someone needs it: the advice, the three answers, the change in words, the findings. */
@@ -10,7 +11,8 @@
   const dropped = $derived(r.findings.filter((f) => f.status === 'dropped'));
   const weight = { blocker: ['bad', 'Has to be fixed'], warning: ['mid', 'Should be fixed'], note: ['soft', 'Good to know'] } as const;
   const tone = $derived(r.verdict?.choice === 'approve' ? 'ok' : r.verdict?.choice === 'comment' ? 'mid' : 'bad');
-  const says = $derived(!r.verdict ? '' : work ? { approve: 'The reviewers would take this', request_changes: 'The reviewers want changes', comment: 'The reviewers have a question', decline: 'The reviewers wouldn’t take this' }[r.verdict.choice] : { approve: 'The AI would approve this', request_changes: 'The AI would ask for changes', comment: 'The AI would ask a question first', decline: 'The AI would decline this' }[r.verdict.choice]);
+  const says = $derived(!r.verdict ? '' : r.error ? 'This review is only half finished' : work ? { approve: 'The reviewers would take this', request_changes: 'The reviewers want changes', comment: 'The reviewers have a question', decline: 'The reviewers wouldn’t take this' }[r.verdict.choice] : { approve: 'The AI would approve this', request_changes: 'The AI would ask for changes', comment: 'The AI would only comment', decline: 'The AI would decline this' }[r.verdict.choice]);
+  const order = ['open', 'unsure', '', 'solved'];
   let whole = $state(false);
 </script>
 
@@ -19,6 +21,7 @@
     <h2>{says}</h2>
     <p>{@html inline(r.verdict.why)}</p>
     {#if r.verdict.held}<p class="held">{r.verdict.held}</p>{/if}
+    {#if r.error}<p class="held">{r.error}</p>{/if}
     {#if look === 'old'}<p class="held"><b>There are newer commits.</b> This is about an older version of the change.</p>{/if}
   </div>
 {/if}
@@ -35,7 +38,19 @@
     </div>
   {/each}
 </div>
-{#if r.state === 'running'}<p class="faint now pulse" role="status">{r.step}</p>{/if}
+{#if r.state === 'running'}<p class="faint now pulse" role="status">{r.step}{r.step.startsWith('Fetching') && app.fetching[r.repo] ? `, ${app.fetching[r.repo]}` : ''}</p>{/if}
+
+{#if r.since && r.state !== 'running'}
+  <section class="since">
+    <h3>Since the last review</h3>
+    {#if r.since.lost}<p class="soft">The version from {ago(r.since.at)} isn't there any more, so nobody can say exactly what is new.</p>
+    {:else if !r.since.files.length && !r.since.gone.length}<p class="soft">There are new commits, but the change itself is the same.</p>
+    {:else}<p class="soft">Different from the version reviewed {ago(r.since.at)}: {[...r.since.files, ...r.since.gone].slice(0, 5).join(', ')}{r.since.files.length + r.since.gone.length > 5 ? ` and ${r.since.files.length + r.since.gone.length - 5} more` : ''}</p>{/if}
+    {#if r.earlier.length}<ul>{#each [...r.earlier].sort((a, b) => order.indexOf(a.now) - order.indexOf(b.now)) as x (x.id)}
+      <li><span class="now {x.now === 'solved' ? 'ok' : x.now === 'open' ? 'bad' : 'soft'}">{x.now === 'solved' ? 'Solved' : x.now === 'open' ? 'Still open' : 'Not certain'}</span><span class="select"><b>{@html inline(x.title)}</b>{#if x.why}<small>{@html inline(x.why)}</small>{/if}</span></li>
+    {/each}</ul>{/if}
+  </section>
+{/if}
 
 {#if r.brief}
   <section>
@@ -58,10 +73,11 @@
     <h3>{standing.length ? many(standing.length, 'finding') : 'Nothing left after checking'}</h3>
     {#each standing as f (f.id)}
       <article>
-        <div class="line"><span class="kind {weight[f.weight][0]}">{weight[f.weight][1]}</span><span class="faint">{axisName[f.axis]}</span>{#if f.status === 'unsure'}<span class="faint" title={f.why}>Not certain</span>{/if}</div>
+        <div class="line"><span class="kind {weight[f.weight][0]}">{weight[f.weight][1]}</span><span class="faint">{axisName[f.axis]}</span>{#if f.status === 'unsure'}<span class="faint" title={f.why}>{r.error ? 'Not checked' : 'Not certain'}</span>{/if}</div>
         <h4 class="select">{@html inline(f.title)}</h4>
         <p class="select">{@html inline(f.explain)}</p>
         {#if f.fix}<p class="select soft">{@html inline(f.fix)}</p>{/if}
+        {#if f.replace !== null && f.replace !== undefined}<pre class="select" title="Goes along as a suggestion the author can take over with one click">{f.replace || '(these lines go away)'}</pre>{/if}
         {#if f.path}<button class="path" onclick={() => jump(f.path, f.line)}>{f.path}{f.line ? `:${f.line}` : ''}</button>{/if}
       </article>
     {/each}
@@ -88,7 +104,9 @@
   .axis { padding: 13px 16px 14px; min-width: 0; } .axis + .axis { border-left: 1px solid var(--line); }
   .name { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; font-size: 1.05em; }
   .axis p { line-height: 1.45; } .step { font-size: 0.93em; }
-  .now { margin: -12px 0 20px; font-size: 0.93em; }
+  p.now { margin: -12px 0 20px; font-size: 0.93em; }
+  .since ul { list-style: none; padding: 0; margin-top: 8px; } .since li { display: grid; grid-template-columns: 84px 1fr; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); } .since .now { font-weight: 600; } .since b { font-weight: 550; } .since small { display: block; color: var(--faint); font-size: 0.95em; }
+  article pre { margin: 5px 0 6px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--side); font: 0.86em/1.55 var(--mono); overflow-x: auto; }
   section { margin-bottom: 24px; } h3 { font-size: 1.08em; margin-bottom: 8px; }
   .big { font-size: 1.1em; line-height: 1.5; margin-bottom: 13px; max-width: 74ch; }
   .moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 24px; margin-bottom: 13px; }
