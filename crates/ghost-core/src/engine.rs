@@ -82,6 +82,8 @@ pub struct Ask {
     pub always: String,
     /// Whether the user can allow this and every other command of the session at once.
     pub trust: bool,
+    /// It is about contacting a site after something secret was seen, so `trust` covers sites as well.
+    pub sites: bool,
 }
 
 impl Ask {
@@ -836,7 +838,14 @@ impl Engine {
 
     /// Whether the commands of this session run without a question.
     pub fn trust(&self, l: &Live, on: bool) {
-        l.with(|s| s.meta.trust = on);
+        l.with(|s| {
+            s.meta.trust = on;
+            // Taken back, all of it is asked for again.
+            s.meta.any_site &= on;
+        });
+        if !on {
+            l.sites.lock().unwrap().clear();
+        }
         self.send_meta(l);
     }
 
@@ -1122,9 +1131,12 @@ impl Engine {
         let l = self.open(session)?;
         let Some((asked, tx)) = l.asks.lock().unwrap().remove(ask) else { return Ok(()) };
         if a.allow && a.trust && asked.trust {
+            if asked.sites {
+                l.with(|s| s.meta.any_site = true);
+            }
             self.trust(&l, true);
             // Others that wait for the same answer have it now.
-            let same: Vec<_> = l.asks.lock().unwrap().extract_if(|_, (x, _)| x.trust).collect();
+            let same: Vec<_> = l.asks.lock().unwrap().extract_if(|_, (x, _)| x.trust && (asked.sites || !x.sites)).collect();
             for (_, (_, tx)) in same {
                 let _ = tx.send(Answer { allow: true, ..Default::default() });
             }
@@ -1675,13 +1687,13 @@ impl Engine {
 
     /// The command was fine when it was chosen, but the user may have become stricter since.
     async fn may_measure(&self, l: &Live, project: &Path, score: &score::Score) -> bool {
-        let (mode, home, wary) = l.peek(|s| (s.meta.mode, s.meta.home().to_string(), s.meta.secrets));
+        let (mode, home, wary) = l.peek(|s| (s.meta.mode, s.meta.home().to_string(), s.meta.secrets && !s.meta.any_site));
         if mode == Mode::Full {
             return perm::risk(&score.command).0 != perm::Risk::Severe;
         }
         let (cmd, cwd) = (score.command.clone(), project.to_path_buf());
         let secret = tokio::task::spawn_blocking(move || secrets::in_command(&cmd, &cwd)).await.map_or(true, |s| s.is_some());
-        let site = wary && secrets::site_in_command(&score.command).is_some_and(|s| !l.sites.lock().unwrap().contains(&s));
+        let site = wary && secrets::sites_in_command(&score.command).iter().any(|s| !l.sites.lock().unwrap().contains(s));
         match perm::command(mode, &score.command, &self.command_rules(Path::new(&home))) {
             perm::Verdict::Deny(_) => false,
             perm::Verdict::Ask(_) => score.allowed,

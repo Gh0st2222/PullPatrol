@@ -2,7 +2,7 @@
 import { fits, full } from './fit.mjs';
 export const options = { world: full, limit: 280, settings: { theme: 'day' } };
 export default async (t) => {
-  await t.sees('Speed up the build'); await t.key('2'); await t.sees('Clock shows 24:00'); await fits(t, 'the issues');
+  await t.sees('Speed up the build'); await t.all(); await t.key('2'); await t.sees('Clock shows 24:00'); await fits(t, 'the issues');
   await t.click('Clock shows 24:00', '.item .open'); await t.sees('What marlow says'); await fits(t, 'an issue');
   await t.key('r'); await t.sees('How it could be solved', 30000); await fits(t, 'an issue that was looked into');
   await t.key('c'); await t.until("document.querySelector('.sheet')"); await fits(t, 'the dialog to comment'); await t.key('Escape');

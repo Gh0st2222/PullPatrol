@@ -1,5 +1,22 @@
 # Changes
 
+## 0.3.2
+
+- **Every list has stages**, with their numbers at the left. Pull requests go from To review and Your decision to Delivered, Not delivered yet, Ready to merge and Held up. Your own ones and drafts have places of their own. Issues and agents are split the same way.
+- What waits for a review is split by its checks: pass, none, still being checked, or fail.
+- **Being reviewed** and **Review queue** have places of their own, and each row says so too. Other pages show how many are being read and how many wait. Change the order, start one at once, take one out, or pause the queue. It is still there after a restart.
+- **Reviews wait for the checks of the project**, so nothing is spent on a change that doesn't build. Those that start by themselves don't start when checks fail. You can switch this off.
+- **Teams.** Look after repositories together with others who use PullPatrol: see what they are reviewing, read their reviews, and don't pay twice for the same version. Everything goes through a private repository on your GitHub, without a server. You make a team, invite others or join one in the settings.
+- **Hand over** a pull request or an issue to a teammate, with a few words. It moves from your inbox to theirs until they are done with it.
+- **A second look reads only what is new**, with everything in mind that was found before, and says how many problems are solved. If only the main branch was taken in, the earlier review still holds and costs nothing. You can also have everything read again.
+- **Overlaps.** Pull requests that solve the same issue or change the same files say so, and lead to each other.
+- The inbox uses the same names and rules as the lists, and shows everything you can merge, also what others approved.
+- A review that failed says so in the list.
+- With nothing open, the page shows where something waits for you.
+- Darker colours for small text in the light theme. Short messages no longer cover the title of the page.
+- Costs show what didn't have to be paid for, thanks to teammates and second looks.
+- Fixed: after an agent had seen something secret, each command with a website offered only **Allow once**. **Always allow for this agent** is there too now, and its page no longer says that it runs commands without asking while it still does.
+
 ## 0.3.1
 
 - What an agent asks for stands at the bottom of its page and stays in view, wherever you have scrolled to. On any other page a note tells you that an agent waits.

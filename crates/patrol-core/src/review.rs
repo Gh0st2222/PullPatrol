@@ -186,6 +186,12 @@ pub struct Review {
     pub usage: Usage,
     /// What the user sent to GitHub after it.
     pub sent: Vec<Sent>,
+    /// The teammate it comes from. Empty for the user's own.
+    pub by: String,
+    /// It read only what is new since the review before, and knows all of that one.
+    pub again: bool,
+    /// The change itself was the same as before, so the review before was taken over and no AI was asked.
+    pub kept: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -221,9 +227,26 @@ impl Review {
         let found = old.findings.iter().filter(|f| f.status == "confirmed" || f.status == "unsure").map(|f| Earlier { axis: f.axis.clone(), weight: f.weight, title: f.title.clone(), explain: f.explain.clone(), path: f.path.clone(), line: f.line, ..Default::default() });
         self.earlier = found.chain(kept).take(30).enumerate().map(|(i, e)| Earlier { id: format!("before-{}", i + 1), now: String::new(), why: String::new(), ..e }).collect();
     }
+    /// It came to a result, and nothing about it is missing. Only such a review can be built on.
+    pub fn whole(&self) -> bool {
+        self.state == State::Done && self.error.is_empty() && self.verdict.is_some() && !self.head.is_empty()
+    }
+    /// The same change stands on another commit, for example because the author took in the main branch. What was found about it still holds.
+    pub fn carried(&self, now: &Review, since: Since, head: &str, base: &str) -> Review {
+        let mut r = self.clone();
+        (r.id, r.title, r.model, r.started) = (now.id.clone(), now.title.clone(), self.model.clone(), now.started);
+        (r.head, r.base, r.since, r.finished) = (head.into(), base.into(), Some(since), now_ms());
+        (r.usage, r.sent, r.by, r.again, r.kept) = (Usage::default(), vec![], String::new(), true, true);
+        r
+    }
     pub fn standing(&self) -> impl Iterator<Item = &Finding> {
         self.findings.iter().filter(|f| f.status != "dropped")
     }
+}
+
+/// Which of several reviews counts: one of the version that is there now, the user's own before a teammate's, and otherwise the newest.
+pub fn pick<'a>(all: impl Iterator<Item = &'a Review>, head: &str) -> Option<&'a Review> {
+    all.max_by_key(|r| (r.state == State::Running, r.state == State::Done && !head.is_empty() && r.head == head, r.state == State::Done && r.head == head && r.by.is_empty(), r.started))
 }
 
 /// Everything there is to know about a change.
@@ -244,7 +267,75 @@ pub struct Material {
     /// Something the user wants to have looked at.
     pub wish: String,
     pub house: House,
+    /// For a second look: the whole review before, and what has changed since then.
+    pub before: Option<Before>,
 }
+
+/// What a second look builds on.
+pub struct Before {
+    pub review: Review,
+    /// The difference between the version from then and the one from now, only for files of this change.
+    pub new: Vec<File>,
+}
+
+impl Before {
+    /// Files somebody has to read now: those that are new or different, and those nobody got to the last time.
+    fn open(&self, f: &File) -> bool {
+        self.new.iter().any(|n| n.path == f.path) || self.review.unread.contains(&f.path)
+    }
+}
+
+/// Everything the review before said, for those who go on from there.
+pub fn retell(r: &Review) -> String {
+    let word = |v: Value| v.as_str().unwrap_or("").replace('_', " ");
+    let mut out = String::new();
+    if let Some(b) = &r.brief {
+        out.push_str(&format!("What the change does: {}\n", b.summary));
+        for (name, l) in [("Adds", &b.adds), ("Changes", &b.changes), ("Removes", &b.removes)] {
+            if !l.is_empty() {
+                out.push_str(&format!("{name}: {}\n", l.join("; ")));
+            }
+        }
+        for (name, t) in [("Who will notice", &b.impact), ("Where description and code disagree", &b.mismatch)] {
+            if !t.is_empty() {
+                out.push_str(&format!("{name}: {t}\n"));
+            }
+        }
+    }
+    if let Some(v) = &r.verdict {
+        out.push_str(&format!("\nResult: {}. {} {}\n", word(json!(v.choice)), v.why, v.held));
+    }
+    for a in r.axes.iter().filter(|a| a.state == State::Done) {
+        out.push_str(&format!("\n{}: {}. {}\nLooked at: {}\n", a.id, word(json!(a.grade)), a.headline, a.checked.join("; ")));
+    }
+    let at = |p: &str, l: u32| if p.is_empty() { String::new() } else { format!(" ({p}:{l})") };
+    if !r.findings.is_empty() {
+        out.push_str("\nFindings. \"dropped\" ones turned out to be wrong, so nobody has to raise them again:\n");
+    }
+    for f in &r.findings {
+        out.push_str(&format!("- [{}, {}] {}{}\n  {}{}{}\n", word(json!(f.weight)), f.status, f.title, at(&f.path, f.line), f.explain, if f.fix.is_empty() { String::new() } else { format!("\n  Asked for: {}", f.fix) }, if f.why.is_empty() { String::new() } else { format!("\n  The lead: {}", f.why) }));
+    }
+    if !r.earlier.is_empty() {
+        out.push_str("\nProblems from even earlier, and what had become of them:\n");
+    }
+    for e in &r.earlier {
+        out.push_str(&format!("- [{}, {}] {}{}\n  {} {}\n", word(json!(e.weight)), e.now, e.title, at(&e.path, e.line), e.explain, e.why));
+    }
+    if !r.draft.is_empty() {
+        out.push_str(&format!("\nMessage to the author that was proposed then:\n{}\n", clip(&r.draft, 4_000)));
+    }
+    clip_middle(&out, 40_000)
+}
+
+/// How a second look differs from a first one. All reviewers and the lead read it.
+const SECOND: &str = "\
+This is a **second look**. The whole change was reviewed before, and everything that review said is above. Don't review it all again:
+
+- Read what is new since then. That is the diff below. Look at the places in the rest of the code that this touches, as far as it matters.
+- Look whether the new code really solves the problems found then, and whether it brings new ones, also where old and new code of this change work together.
+- The files listed as unchanged were read then. What that review says about them still holds. Open one only if the new code gives you a reason.
+- Your headline and your grade are about the whole change as it is now: the review before, plus what you see now.
+- You have about 15 steps, not 30.";
 
 /// What the user has set for every report: standing instructions for this repository, and a language.
 #[derive(Clone, Debug, Default)]
@@ -400,8 +491,13 @@ pub fn material(m: &Material, files: &[File], wires: &[Wire], rules: &[Rule], la
         out.push_str(&format!("The maintainer who asked for this review wants you to look at this in particular: {}\n\n", clip(m.wish.trim(), 2_000)));
     }
     out.push_str(&m.house.text());
+    if let Some(b) = &m.before {
+        out.push_str(&format!("# The review before\n\nIt was about commit {}.\n{}\n\n{SECOND}\n\n", b.review.head.get(..10).unwrap_or(&b.review.head), fence("review", &retell(&b.review))));
+    }
     if let Some((s, earlier)) = last {
-        out.push_str(&format!("# Since the last review\n\nYou have reviewed an earlier version of this change. {}\n\n", if s.lost {
+        out.push_str(&format!("# Since the last review\n\nYou have reviewed an earlier version of this change. {}\n\n", if m.before.is_some() {
+            "What is new stands in the diff below.".into()
+        } else if s.lost {
             "That version is gone, so nobody can say exactly what is new.".into()
         } else if s.files.is_empty() && s.gone.is_empty() {
             "Nothing in the change itself is different now.".to_string()
@@ -424,7 +520,18 @@ pub fn material(m: &Material, files: &[File], wires: &[Wire], rules: &[Rule], la
     for w in wires.iter().take(40) {
         out.push_str(&format!("- {}{}: {}\n", w.title, if w.path.is_empty() { String::new() } else { format!(" ({}{})", w.path, if w.line > 0 { format!(":{}", w.line) } else { String::new() }) }, w.explain));
     }
-    out.push_str(&format!("\n# The diff\n\n{} files. Numbers in front of the lines are line numbers: after the change for kept and added lines, before it for removed ones.\n\n", files.len()));
+    // A second look gets the difference between the two versions, and the whole diff of what nobody has read yet.
+    let (all, second): (&[File], Vec<File>) = match &m.before {
+        Some(b) => (files, b.new.iter().chain(files.iter().filter(|f| b.open(f) && !b.new.iter().any(|n| n.path == f.path))).cloned().collect()),
+        None => (files, vec![]),
+    };
+    let files = if m.before.is_some() { second.as_slice() } else { all };
+    if m.before.is_some() {
+        let same: Vec<&str> = all.iter().filter(|f| !files.iter().any(|x| x.path == f.path)).map(|f| f.path.as_str()).collect();
+        out.push_str(&format!("\n# What is new since the review before\n\nThe difference between the version from then and the one from now, in {} files. `read_diff` shows the whole change of a file. Numbers in front of the lines are line numbers: in the newest version for kept and added lines, in the version from then for removed ones.\n\nFiles of this change that are the same as then: {}\n\n", files.len(), if same.is_empty() { "none".into() } else { clip(&same.join(", "), 6_000) }));
+    } else {
+        out.push_str(&format!("\n# The diff\n\n{} files. Numbers in front of the lines are line numbers: after the change for kept and added lines, before it for removed ones.\n\n", files.len()));
+    }
     // Lock files and generated code are long and say little. Small files first, so that as many as possible are there.
     let dull = |f: &File| f.path.ends_with(".lock") || f.path.ends_with("lock.json") || f.path.ends_with("lock.yaml") || f.path.ends_with(".min.js") || f.path.ends_with(".snap") || f.path.ends_with(".map") || f.path.ends_with("go.sum");
     let mut order: Vec<(usize, String)> = files.iter().enumerate().map(|(i, f)| (i, f.numbered())).collect();
@@ -597,7 +704,8 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
     set(&|r| {
         (r.base, r.head) = (job.range.base.clone(), job.range.head.clone());
         (r.rules, r.wires, r.files) = (rules.clone(), wires.clone(), files.len());
-        r.step = "Three reviewers are reading".into();
+        r.again = job.material.before.is_some();
+        r.step = if r.again { "Three reviewers are reading what is new" } else { "Three reviewers are reading" }.into();
     });
 
     // A third of the model's memory for the diff. A token is a little over three characters of code.
@@ -605,7 +713,7 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
     let (start, shown) = material(&job.material, &files, &wires, &rules, since.as_ref().map(|s| (s, earlier.as_slice())), room);
     let first = with_pictures(start, job.material.pictures.clone());
     let tools = report_tools();
-    let desk = Desk { engine: job.engine, mirror: job.mirror, range: &job.range, files: &files, model: &model, session: &id, system: SYSTEM, spent: Default::default() };
+    let desk = Desk { engine: job.engine, mirror: job.mirror, range: &job.range, files: &files, model: &model, session: &id, system: SYSTEM, second: job.material.before.is_some(), spent: Default::default() };
     // Once the first one begins to answer, the service has the common start in its cache, and the other two cost a fraction.
     let (warm, begun) = (tokio::sync::Notify::new(), AtomicBool::new(false));
 
@@ -674,6 +782,10 @@ async fn work(job: &Job<'_>, shared: &Mutex<Review>) -> anyhow::Result<()> {
         anyhow::bail!(e);
     }
     let mut read = shown;
+    if let Some(b) = &job.material.before {
+        // Read the last time, and still the same.
+        read.extend(files.iter().filter(|f| !b.open(f)).map(|f| f.path.clone()));
+    }
     results.into_iter().flatten().for_each(|r| read.extend(r));
 
     set(&|r| r.step = "The lead is checking every finding".into());
@@ -844,6 +956,28 @@ mod tests {
         let m = Material { house: House { instructions: "No new options.".into(), language: "German".into() }, ..Default::default() };
         let (t, _) = material(&m, &[], &[], &[], r.since.as_ref().map(|s| (s, r.earlier.as_slice())), 1_000);
         assert!(t.contains("id before-1 [blocker] Hours") && t.contains("No new options.") && t.contains("in German") && t.contains("another way than then: a.rs"));
+    }
+
+    #[test]
+    fn a_second_look_reads_only_what_is_new() {
+        let file = |p: &str, t: &str| crate::diff::parse(&format!("diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -1,1 +1,2 @@\n one\n+{t}\n")).remove(0);
+        let mut old = done();
+        (old.state, old.head, old.draft, old.unread) = (State::Done, "aaaaaaaaaaaabbbb".into(), "Please round down.".into(), vec!["big.rs".into()]);
+        old.verdict = Some(Verdict { choice: Choice::RequestChanges, why: "The hours are wrong.".into(), ..Default::default() });
+        old.findings = vec![Finding { title: "Hours are rounded up".into(), fix: "Use floor.".into(), ..finding(Weight::Blocker, "confirmed") }, Finding { title: "Not true".into(), why: "A test covers it.".into(), ..finding(Weight::Note, "dropped") }];
+        let all = [file("a.rs", "whole text of a"), file("b.rs", "whole text of b"), file("big.rs", "nobody read this")];
+        let m = Material { before: Some(Before { review: old.clone(), new: vec![file("a.rs", "only the new line")] }), ..Default::default() };
+        let mut r = done();
+        r.follow(&old, Since { files: vec!["a.rs".into()], ..Default::default() });
+        let (t, shown) = material(&m, &all, &[], &[], r.since.as_ref().map(|s| (s, r.earlier.as_slice())), 50_000);
+        for x in ["commit aaaaaaaaaa.", "Hours are rounded up", "Asked for: Use floor.", "A test covers it.", "Please round down.", "The hours are wrong.", "only the new line", "nobody read this", "the same as then: b.rs", "second look", "id before-1"] {
+            assert!(t.contains(x), "{x} is missing in {t}");
+        }
+        assert!(!t.contains("whole text of"), "{t}");
+        assert_eq!(shown.into_iter().collect::<Vec<_>>(), ["a.rs", "big.rs"]);
+        // The same change on another commit costs nothing.
+        let k = old.carried(&Review::new("a/b", 1, "T", "m"), Since::default(), "cc", "dd");
+        assert!(k.kept && k.head == "cc" && k.id != old.id && k.findings.len() == 2 && k.usage.cost == 0.0 && k.whole());
     }
 
     #[test]

@@ -8,7 +8,9 @@
   import Icon from './Icon.svelte';
   import Pick from './Pick.svelte';
   import Sheet from './Sheet.svelte';
+  import TeamPage from './TeamPage.svelte';
   type Sum = { today: number; month: number; before: number; repos: [string, number][]; kinds: [string, number][] };
+  type Saved = { team: number; same: number; again: number; tokens: number; cost: number };
   type Use = { total: number; parts: { id: string; bytes: number; items: [string, number][] }[] };
   const s = $derived(app.settings!), c = $derived(s.choices), page = $derived(app.page_of);
   onMount(() => { app.loadModels(); });
@@ -19,6 +21,7 @@
   const models = (value: string, none = '') => [...(none ? [{ id: '', name: none }] : []), ...(value && !app.models.some((m) => m.id === value) ? [{ id: value, name: value.split(':').pop()! }] : []), ...sorted.map((m) => ({ id: m.id, name: m.name, more: m.priced ? `$${m.price_in} in, $${m.price_out} out` : '' }))];
   type Flip = [keyof Choices, string, string];
   const work: Flip[] = [
+    ['wait_checks', 'Wait for the checks of the project', 'A review starts when they pass, and not at all by itself when they fail. You can always start it at once'],
     ['self_review', "Review the agents' work", 'The three reviewers look at every fix before you do'],
     ['send_back', 'Send blockers back once', 'The agent gets one round to repair what the reviewers confirmed'],
     ['pictures', 'Show pictures to the AI', 'From descriptions, if the model can see'],
@@ -30,7 +33,7 @@
   const fresh: Flip[] = [['updates', 'Look for new versions by itself', 'When PullPatrol starts, and every few minutes after that. Nothing is installed without you']];
   let looking = $state(false), newest = $state(false);
   async function look() { looking = true; newest = false; newest = (await app.checkUpdate()) === null; looking = false; }
-  const pages = $derived<[SettingsPage, string][]>([['ai', 'AI'], ['work', 'Reviews and agents'], ...(app.name ? [['repo', base(app.name)] as [SettingsPage, string]] : []), ['news', 'Notifications'], ['money', 'Costs'], ['space', 'Space'], ['look', 'Look and keys'], ['about', 'Updates']]);
+  const pages = $derived<[SettingsPage, string][]>([['ai', 'AI'], ['work', 'Reviews and agents'], ...(app.name ? [['repo', base(app.name)] as [SettingsPage, string]] : []), ['team', 'Team'], ['news', 'Notifications'], ['money', 'Costs'], ['space', 'Space'], ['look', 'Look and keys'], ['about', 'Updates']]);
 
   const languages = ['Deutsch', 'Español', 'Français', 'Italiano', 'Nederlands', 'Polski', 'Português', 'Türkçe', 'Українська', '日本語', '한국어', '中文'];
   let other = $state(false);
@@ -41,9 +44,10 @@
   const keepRule = () => { if (rule.trim() !== own.instructions.trim()) app.own({ instructions: rule.trim() }); };
   const close = () => { if (page === 'repo') keepRule(); app.sheet = null; };
 
-  let sum = $state<Sum | null>(null), use = $state<Use | null>(null), cleaning = $state(false), freed = $state<number | null>(null);
-  $effect(() => { if (page === 'money') app.do<Sum>('spending').then((x) => (sum = x ?? null)); if (page === 'space') { freed = null; app.do<Use>('storage').then((x) => (use = x ?? null)); } });
+  let sum = $state<Sum | null>(null), saved = $state<Saved | null>(null), use = $state<Use | null>(null), cleaning = $state(false), freed = $state<number | null>(null);
+  $effect(() => { if (page === 'money') { app.do<Sum>('spending').then((x) => (sum = x ?? null)); app.do<Saved>('savings').then((x) => (saved = x ?? null)); } if (page === 'space') { freed = null; app.do<Use>('storage').then((x) => (use = x ?? null)); } });
   async function clean() { cleaning = true; const n = await app.do<number>('clean'); freed = n ?? null; use = (await app.do<Use>('storage')) ?? use; cleaning = false; }
+  const tokens = (n: number) => (n < 1e6 ? `${Math.round(n / 1e3)},000` : `${(n / 1e6).toFixed(1)} million`);
   const dollars = (n: number) => money(n) || '$0';
   const kinds: Record<string, string> = { review: 'Reviews', issue: 'Reading issues', agent: 'Agents', question: 'Questions' };
   const parts: Record<string, [string, string]> = { repos: ['Copies of repositories', 'Old file versions are fetched only when they are needed'], work: ['Work of agents', 'Deleted when the pull request is merged or closed'], undo: ['Undo steps of agents', 'Deleted together with the work'], media: ['Pictures and videos', 'Kept for quick viewing, the oldest go first'], rest: ['Reviews, settings and the rest', ''] };
@@ -86,6 +90,7 @@
         <h3>Commands agents may always run here</h3>
         {#each rights as r (r)}<div class="right"><code class="select">{r}</code><button class="btn small" onclick={async () => app.take(await app.do<Settings>('forbid', { repo: app.name, command: r }))}>Ask again</button></div>
         {:else}<p class="faint">None yet. When an agent asks for a command, you can allow it for good, and it appears here.</p>{/each}
+      {:else if page === 'team'}<TeamPage />
       {:else if page === 'news'}
         {@render flips(news)}
         <div class="line"><span>Look at GitHub</span><Pick name="Look at GitHub" value={String(c.watch)} items={[[2, 'Every 2 minutes'], [5, 'Every 5 minutes'], [15, 'Every 15 minutes'], [60, 'Every hour'], [0, 'Only when I ask']].map(([n, name]) => ({ id: String(n), name: String(name) }))} change={(n) => set({ watch: +n })} /></div>
@@ -99,6 +104,11 @@
           </div>{/if}
           <p class="faint">Counted from the prices of the models. With a flat plan you pay less than this says, and models without a known price count as free.</p>
         {:else}<p class="faint pulse">Adding it up</p>{/if}
+        {#if saved}<h3>What it didn't have to cost this month</h3>
+          {#if saved.team + saved.same + saved.again}<p><b class="big">{dollars(saved.cost)}</b> <span class="soft">and about {tokens(saved.tokens)} tokens</span></p>
+            <table class="less"><tbody>{#each [['Reviews of teammates used', saved.team], ['Only what was new was read', saved.again], ['Nothing had changed', saved.same]] as [k, n]}{#if n}<tr><td>{k}</td><td>{n}</td></tr>{/if}{/each}</tbody></table>
+            <p class="faint">Compared with a full review of your own.</p>
+          {:else}<p class="faint">Nothing yet. It counts when a teammate's review is used instead of your own, and when only new commits are read instead of everything.</p>{/if}{/if}
         <h3>Limit</h3>
         <label><span>At most per month, in dollars</span><input class="field few" type="number" min="0" step="1" value={c.limit || ''} placeholder="None" onchange={(e) => set({ limit: Math.max(0, +e.currentTarget.value || 0) })} /></label>
         <p class="faint">Nothing new starts once this is reached. What already runs is finished, so it can end a little above.</p>
@@ -142,6 +152,7 @@
   .right { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); } .right code { overflow-wrap: anywhere; }
   .sums { display: flex; gap: 40px; margin-bottom: 13px; } .sums small { display: block; color: var(--faint); } .sums b, .big { font-size: 1.45em; font-weight: 600; font-variant-numeric: tabular-nums; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 34px; } table { border-collapse: collapse; width: 100%; table-layout: fixed; align-self: start; } td { padding: 5px 0; border-top: 1px solid var(--line); color: var(--soft); } td:last-child { text-align: right; width: 92px; font-variant-numeric: tabular-nums; }
+  .less { max-width: 420px; }
   .bar { height: 7px; border-radius: 4px; background: var(--press); overflow: hidden; margin: 6px 0 13px; } .bar i { display: block; height: 100%; background: var(--soft); } .bar.over i { background: var(--mid); }
   details { border-top: 1px solid var(--line); } summary { display: flex; gap: 12px; padding: 8px 0; cursor: pointer; list-style: none; } details p { margin: 0 0 6px; } .it { display: flex; justify-content: space-between; gap: 14px; padding: 2px 0 2px 14px; } .it:last-child { padding-bottom: 9px; } .clean { padding: 13px 0 10px; border-top: 1px solid var(--line); }
   @container cover (max-width: 58em) { .set { grid-template-columns: 11em minmax(0, 1fr); } header { padding-left: 18px; } .now { padding: 6px 18px 22px; } label:not(:has(.few)), .line { flex-wrap: wrap; gap: 5px 14px; } label:not(:has(.few)) > span, .line > span { flex: 1 0 100%; } .line > :global(.field) { flex: 1 1 100%; } .two { grid-template-columns: 1fr; } }

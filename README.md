@@ -12,14 +12,16 @@ A Windows app that looks after the pull requests and issues of your GitHub repos
   <img alt="A reviewed pull request. Three lamps say that it doesn't work yet, is safe, and fits with one concern. Below stands what it adds and changes, and at the bottom are the buttons Approve, Request changes, Comment, Decline and Merge." src="docs/pictures/review-dark.png">
 </picture>
 
-## Whose turn is it?
+## Everything in its place
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/pictures/list-light.png">
-  <img alt="The list of pull requests in parts: Your turn, Ready to merge, Not reviewed yet, Waiting for others, Drafts. The open one says that joan pushed 2 new commits after your request, with a button See what is new." src="docs/pictures/list-dark.png">
+  <img alt="The stages of the pull requests at the left with their numbers, among them Being reviewed, Review queue, To review, Your decision, Delivered, Not delivered yet and Ready to merge. The open one says that joan pushed 2 new commits after your request, with a button See what is new." src="docs/pictures/list-dark.png">
 </picture>
 
-The list is split by whose turn it is, and each row says why in one sentence with a sign and a colour:
+Pull requests move through stages, and the numbers at the left say how many are where: what is to review, what waits for your decision, whether the changes you asked for were delivered, and what can be merged. What fails its checks stands apart from what passes them and from what is still being checked. Issues and agents have stages too.
+
+Each row says in one sentence how it stands, with a sign and a colour:
 
 - **Blue**: something new came in, such as commits after your request for changes, or an answer to you.
 - **Purple**: you decide.
@@ -28,6 +30,7 @@ The list is split by whose turn it is, and each row says why in one sentence wit
 - **Amber**: it waits for somebody else.
 - **Plain**: nobody has looked at it yet.
 - **Grey with a dashed frame**: a draft.
+- **Grey with a moving ring**: an AI is at work on it.
 
 ## Three lamps for every change
 
@@ -37,7 +40,7 @@ Three reviewers look at a pull request without seeing each other's answers, and 
 - **Safe:** can it harm your users, your data or your build? Does it break anyone?
 - **Fits:** does it follow the rules and the style of this repository?
 
-Dark lamps mean that no AI has looked yet. Rings mean that there are newer commits than the review. A fourth reader, the lead, then checks each finding against the code and drops the wrong ones, so you don't read three times as many false alarms. You can see what was dropped, and why.
+Rings mean that there are newer commits than the review. A fourth reader, the lead, then checks each finding against the code and drops the wrong ones, so you don't read three times as many false alarms. You can see what was dropped, and why.
 
 The reviewers follow what your repository says in `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` and similar files. They are read from the branch a change goes into, so a pull request can't rewrite the rules it is judged by.
 
@@ -58,9 +61,15 @@ Click the plus sign next to a line to write a remark of your own, with other cod
 
 On your own pull request, where GitHub takes no request for changes, **Copy the problems** puts everything a review found into one text that you can give to any other AI.
 
-When the author pushes again, **New since your review** shows only what is new, and the next AI review says which earlier problems are solved. Under **Ask** you can ask the AI anything about the change. Only you see that.
+When the author pushes again, **New since your review** shows only what is new. The next AI review reads only that too, with everything in mind that was found before, and says which problems are solved. It costs a fraction of the first one. Under **Ask** you can ask the AI anything about the change. Only you see that.
 
-Select several pull requests, and they are reviewed together.
+Select several pull requests, and they go into the review queue. It waits for the project's checks, so nothing is spent on a change that doesn't build. You can change the order, start one at once or pause it. Pull requests that solve the same issue or change the same files warn you before you merge the wrong one first.
+
+## Together, without doing it twice
+
+If others look after the same repositories with PullPatrol, make a team in the settings and invite them. Everybody sees what the others are reviewing right now and reads their reviews, so the same version isn't paid for twice. If a teammate's AI is reading a pull request already, yours waits for the result and uses it. You can still run your own at any time. Hand a pull request or an issue to a teammate with a few words, and it moves from your inbox to theirs.
+
+A team is a private repository on GitHub that belongs to one of you. There is no other server, and it works for any number of people and repositories.
 
 ## Everything that needs you, in one list
 
@@ -69,7 +78,7 @@ Select several pull requests, and they are reviewed together.
   <img alt="The inbox lists reviews to decide and new issues of all repositories, each with the reason why it is there." src="docs/pictures/inbox-dark.png">
 </picture>
 
-The inbox covers all your repositories: agents that wait for you, reviews to decide, your own pull requests with a problem, people who wait for an answer, and what is new. PullPatrol looks at GitHub every few minutes, and Windows tells you when a review is finished or an agent has a question. If you want, new pull requests of a repository are reviewed as they come in.
+The inbox covers all your repositories: agents that wait for you, reviews to decide, your own pull requests with a problem, people who wait for an answer, what was handed to you, and what is new. PullPatrol looks at GitHub every few minutes, and Windows tells you when a review is finished or an agent has a question. If you want, new pull requests of a repository are reviewed as they come in.
 
 ## Pictures and videos, right there
 
@@ -116,8 +125,9 @@ There is also `patrol` for the terminal, for example `patrol review owner/repo#1
 
 - **What the AI service sees.** Changes, the files the reviewers open, descriptions, comments and pictures go to the service you chose. PullPatrol has no server of its own and collects nothing. Names and prices of models come from models.dev, and agents may look things up on the web.
 - **Your GitHub account.** PullPatrol works through `gh` and never sees your token.
+- **What a team sees.** The reviews of the repositories you share, what you are reviewing, which issues your agents have, and what you hand over. Not what it cost, your drafts, or your instructions for the AI. Whoever is in the team can write to its repository, so invite only people you trust, and remember that a shared review of a private repository can be read by the whole team.
 - **Reviews run nothing.** Reviewers only read. They have no terminal, no network and no way to post.
-- **Agents do run code.** To test a fix, an agent runs commands from the repository on your computer, with your rights. That isn't a sandbox. Risky commands ask first, and you can have every command ask. If you trust one agent, a click lets it go on without asking, except where a command could erase a drive or show a secret to the AI.
+- **Agents do run code.** To test a fix, an agent runs commands from the repository on your computer, with your rights. That isn't a sandbox. Risky commands ask first, and you can have every command ask. If you trust one agent, a click lets it go on without asking, except where a command could erase a drive or show a secret to the AI. Once an agent has seen something secret, it asks before it contacts a website, until you allow that for good.
 - **Costs.** Settings show what the AI has cost, by day, month and repository, and you can set a limit per month.
 - **Space on your drive.** Repositories are copied without their old file versions, and copies you haven't used for long go when a limit is reached. Settings show what takes how much, and a button cleans up. When you uninstall, tick **Delete the application data** and nothing stays.
 - **Updates.** PullPatrol asks GitHub for a new version when it starts and every 5 minutes. You can choose how often, or switch it off. Nothing is installed without your click, and a download that isn't exactly the file GitHub describes is thrown away.

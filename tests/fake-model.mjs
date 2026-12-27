@@ -104,7 +104,9 @@ const files = ['src/format.js', 'test/format.test.js', 'CHANGELOG.md', 'README.m
 agent[26] = [...Array.from({ length: 20 }, (_, i) => ({ say: `**Look ${i + 1}.** The question is whether the clock works where the tide is hardly there. I compare how the times are written with how they are tested, and go on with ${files[i % 5]}.`, calls: [call('read', { path: files[i % 5], from: i + 1 })] })),
   { calls: [call('shell', { command: 'git push origin HEAD', about: 'Publish the branch' })] },
   { calls: [call('shell', { command: 'git tag seen; git tag -d seen', about: 'Mark the place' })] }, { calls: [call('shell', { command: 'git tag again | Out-Null; git tag -d again', about: 'Mark it again' })] },
-  { calls: [call('shell', { command: 'Get-Content .env', about: 'Look at the settings' })] }, { calls: [call('shell', { command: 'git tag third; git tag -d third', about: 'Mark it for the third time' })] }, { say: 'Title: Nothing to change\n\nThe clock works for the Baltic Sea, there is only little to see.' }];
+  { calls: [call('shell', { command: 'Get-Content .env', about: 'Look at the settings' })] }, // Once it has seen something secret, a website is a question of its own.
+  { calls: [call('shell', { command: 'Write-Output "https://tides.example/a"', about: 'Name the first site' })] }, { calls: [call('shell', { command: 'Write-Output "https://harbours.example/b"', about: 'Name the second site' })] },
+  { calls: [call('shell', { command: 'git tag third; git tag -d third', about: 'Mark it for the third time' })] }, { say: 'Title: Nothing to change\n\nThe clock works for the Baltic Sea, there is only little to see.' }];
 
 const starts = new Map(), done = new Map(), made = new Map(), before = new Map(), bodies = [];
 let slow = 1, down = false, lost = '';

@@ -72,6 +72,8 @@ pub struct Desk<'a> {
     /// Shared by the runs that begin with the same text, so that the service finds them in its cache.
     pub session: &'a str,
     pub system: &'a str,
+    /// A second look at something that was read before gets half of the steps.
+    pub second: bool,
     /// What all runs at this desk have used, also those that failed or were stopped.
     pub spent: std::sync::Mutex<Usage>,
 }
@@ -101,7 +103,9 @@ impl Desk<'_> {
     pub async fn run(&self, mut entries: Vec<Entry>, all_tools: &[Value], wanted: &str, check: &(dyn Fn(&Value) -> Result<(), String> + Sync), cancel: &CancellationToken, on: &(dyn Fn(&str, u32) + Sync)) -> anyhow::Result<Done> {
         let (settings, model) = (self.engine.settings(), self.engine.model(self.model));
         let (mut read, mut seen, mut reminded) = (BTreeSet::new(), HashMap::<String, u32>::new(), 0);
-        for step in 0..STEPS {
+        let less = if self.second { SOON / 2 } else { 0 };
+        let (steps, soon, last) = (STEPS - less, SOON - less, LAST - less);
+        for step in 0..steps {
             let begun = std::sync::atomic::AtomicBool::new(false);
             let reply = {
                 let r = Request { settings: &settings, model: &model, effort: &settings.effort, session: self.session, system: self.system, entries: &entries, tools: all_tools };
@@ -140,7 +144,7 @@ impl Desk<'_> {
                         }
                         Err(e) => (false, format!("The report isn't complete: {e}. Send it again.")),
                     },
-                    Ok(_) if step >= LAST => (false, format!("The time for looking is over. Call `{wanted}` now, with what you know, and say what you couldn't check.")),
+                    Ok(_) if step >= last => (false, format!("The time for looking is over. Call `{wanted}` now, with what you know, and say what you couldn't check.")),
                     Ok(v) => {
                         on(&describe(&c.name, &v), step as u32 + 1);
                         match self.call(&c.name, &v, &mut read).await {
@@ -153,19 +157,19 @@ impl Desk<'_> {
                 *again += 1;
                 anyhow::ensure!(*again < 6, "The model repeated the same step six times. Another model may do better.");
                 let mut out = if *again > 2 { format!("{out}\n\n[You already made this call. The answer won't change. Go on, or hand in your report.]") } else { out };
-                if (SOON..LAST).contains(&(step + 1)) {
-                    out.push_str(&format!("\n\n[You can look at things for {} more steps. Settle what matters most, then call `{wanted}`, and say what you couldn't check.]", LAST - step - 1));
+                if (soon..last).contains(&(step + 1)) {
+                    out.push_str(&format!("\n\n[You can look at things for {} more steps. Settle what matters most, then call `{wanted}`, and say what you couldn't check.]", last - step - 1));
                 }
                 entries.push(Entry::Tool { id: id("t"), ts: now_ms(), call_id: c.id.clone(), name: c.name.clone(), ok, output: out, images: vec![], view: Value::Null, ms: 0 });
             }
             if let Some(report) = finished {
                 return Ok(Done { report, read, steps: step as u32 + 1 });
             }
-            if step + 1 == LAST {
+            if step + 1 == last {
                 entries.push(user(format!("The time for looking is over. Call `{wanted}` now, with what you know. Say what you couldn't check.")));
             }
         }
-        anyhow::bail!("The model looked around for {STEPS} steps without coming to a result.")
+        anyhow::bail!("The model looked around for {steps} steps without coming to a result.")
     }
 
     async fn call(&self, name: &str, a: &Value, read: &mut BTreeSet<String>) -> anyhow::Result<String> {

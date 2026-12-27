@@ -47,6 +47,8 @@ pub struct Choices {
     pub space: u32,
     /// The merge dialog starts with deleting the branch.
     pub drop_branch: bool,
+    /// A review waits while the project's own checks run, and doesn't start if they fail.
+    pub wait_checks: bool,
 }
 
 /// What the user has set for one repository.
@@ -63,7 +65,7 @@ pub struct Own {
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: false, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, update_minutes: 5, space: 5, drop_branch: true }
+        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: false, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, update_minutes: 5, space: 5, drop_branch: true, wait_checks: true }
     }
 }
 
@@ -78,6 +80,10 @@ pub struct Book {
     pub own: BTreeMap<String, Own>,
     /// What was put out of the inbox, with its state at that time.
     pub aside: BTreeMap<String, String>,
+    /// The teams this computer belongs to.
+    pub rooms: Vec<crate::team::Room>,
+    /// A made-up name for this computer, so that two of the same account can be told apart.
+    pub device: String,
     /// How old this file is. Version 0.1.0 wrote none.
     pub since: u32,
 }

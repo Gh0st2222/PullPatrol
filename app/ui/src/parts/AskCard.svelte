@@ -28,7 +28,7 @@
     <!-- svelte-ignore a11y_autofocus -->
     <div class="acts"><input class="field grow" autofocus placeholder="What should it do instead? (optional)" bind:value={note} onkeydown={(e) => { if (e.key === 'Enter') go(false); if (e.key === 'Escape') refusing = false; }} /><button class="btn" onclick={() => go(false)}>Refuse</button></div>
   {:else}
-    <div class="acts"><button class="btn main" onclick={() => go(true)}>Allow once</button>{#if ask.trust}<button class="btn" title="This agent runs its commands without asking from now on. It still asks before it could erase a drive or show a secret to the AI. You can take it back above" onclick={() => go(true, false, '', true)}>Always allow for this agent</button>{/if}{#if ask.always}<button class="btn" onclick={() => go(true, true)}><span class="cut">{ask.always}</span></button>{/if}<button class="btn quiet" onclick={() => (refusing = true)}>Refuse</button></div>
+    <div class="acts"><button class="btn main" onclick={() => go(true)}>Allow once</button>{#if ask.trust}<button class="btn" title={ask.sites ? 'This agent runs its commands without asking from now on and may contact any website, although it has seen something secret. You can take it back above' : 'This agent runs its commands without asking from now on. It still asks before it could erase a drive, before it shows a secret to the AI, and once it has seen one, before it contacts a website. You can take it back above'} onclick={() => go(true, false, '', true)}>Always allow for this agent</button>{/if}{#if ask.always}<button class="btn" onclick={() => go(true, true)}><span class="cut">{ask.always}</span></button>{/if}<button class="btn quiet" onclick={() => (refusing = true)}>Refuse</button></div>
   {/if}
 </div>
 

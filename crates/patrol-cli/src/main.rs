@@ -2,6 +2,7 @@
 
 use patrol_core::gh::{self, Slug};
 use patrol_core::mirror::Mirror;
+use patrol_core::queue::Wish;
 use patrol_core::review::{Choice, Grade, Review, State, Weight};
 use patrol_core::triage::Triage;
 use patrol_core::tripwire::{Level, Wire};
@@ -96,7 +97,7 @@ async fn run(cmd: &str, on: &str, rest: &str, json: bool) -> anyhow::Result<i32>
             let (slug, n) = place(on)?;
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let patrol = Patrol::new(Arc::new(move |e| if let News::Review { review } = e { let _ = tx.send(*review); }));
-            patrol.start_review(&slug, n, "", rest)?;
+            patrol.want_review(&slug, n, "", Wish { text: rest.into(), own: true, now: true, ..Default::default() })?;
             let said = Mutex::new(String::new());
             while let Some(r) = rx.recv().await {
                 if r.state == State::Running {
@@ -125,7 +126,7 @@ async fn run(cmd: &str, on: &str, rest: &str, json: bool) -> anyhow::Result<i32>
             let patrol = Patrol::new(Arc::new(move |e| if let News::Triage { triage } = e { let _ = tx.send(*triage); }));
             let _ = Mirror::at(&slug).ready().await?;
             let _ = patrol.issues(&slug, "open", None).await?;
-            patrol.start_triage(&slug, n)?;
+            patrol.want_triage(&slug, n, true)?;
             while let Some(t) = rx.recv().await {
                 if t.state == State::Running {
                     continue;

@@ -29,7 +29,7 @@ pub struct Told(Mutex<HashMap<String, String>>);
 impl Told {
     pub fn worth(&self, n: &News) -> Option<Notice> {
         let (key, state, notice) = match n {
-            News::Review { review: r } if r.work.is_empty() => {
+            News::Review { review: r } if r.work.is_empty() && r.by.is_empty() => {
                 let title = match (r.state, r.verdict.as_ref().map(|v| v.choice)) {
                     (State::Failed, _) => "A review didn't work out",
                     (State::Done, _) if !r.error.is_empty() => "A review is only half finished",
@@ -55,6 +55,12 @@ impl Told {
                 Kind::Ask { ask } => (ask.id.clone(), String::new(), Notice { title: "An agent has a question".into(), text: ask.title.clone(), session: event.session.clone(), ..Default::default() }),
                 _ => return None,
             },
+            // Several can come at once. Each is told, one after the other.
+            News::Teams { teams } => {
+                let told = self.0.lock().unwrap();
+                let Some(n) = teams.iter().flat_map(|t| t.notes.iter().filter(|n| n.to.eq_ignore_ascii_case(&t.me))).find(|n| !told.contains_key(&n.id)) else { return None };
+                (n.id.clone(), String::new(), Notice { title: format!("{} handed something to you", n.from), text: format!("#{} {}", n.number, n.title), repo: n.repo.clone(), number: n.number, ..Default::default() })
+            }
             // Without a place to go, a click opens the page about the update.
             News::Update { update: u } => ("update".into(), u.version.clone(), Notice { title: format!("PullPatrol {} is out", u.version), text: "See what is new, and install it with one click.".into(), ..Default::default() }),
             _ => return None,

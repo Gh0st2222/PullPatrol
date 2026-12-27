@@ -21,19 +21,26 @@ export const states = (edit) => edit((w) => {
   add(39, 'Sketch: a round case', 'willem', 4, { isDraft: true, ...mine('CHANGES_REQUESTED', 2, 26) });
 });
 export const options = { world: states, watch: 2 };
-export const seen = `Object.fromEntries([...document.querySelectorAll('.rows .group, .rows .item')].reduce((all, x) => { if (x.matches('.group')) all.push([x.querySelector('h3').innerText, {}]); else if (x.matches('.item')) all.at(-1)[1][x.querySelector('.title').innerText] = x.querySelector('.how')?.innerText ?? ''; return all; }, []))`;
+/** What the open stage shows: each part with its rows and what they say. */
+export const seen = `Object.fromEntries([...document.querySelectorAll('.rows .part')].map((s) => [s.ariaLabel ?? '', Object.fromEntries([...s.querySelectorAll('.item')].map((i) => [i.querySelector('.title').innerText, i.querySelector('.how')?.innerText ?? '']))]))`;
+/** The numbers next to the stages. */
+const numbers = `[...document.querySelectorAll('.stage')].filter((s) => s.querySelector('.num')).map((s) => s.innerText.split(/\\s*\\n\\s*/).join(' ')).join()`;
 export default async (t) => {
-  await t.sees('Beep when the water is high'); await t.sleep(300); const list = await t.js(seen); await t.shot('list');
+  await t.sees('Show the moon'); await t.sleep(300);
+  t.check('the stages say how many there are', await t.js(numbers) === 'Being reviewed 0,Review queue 0,To review 5,Your decision 0,Delivered 1,Not delivered yet 2,Ready to merge 1,Held up 0,Your own 3,Drafts 1,All open 13', await t.js(numbers));
   const want = {
-    'Your turn': { 'Beep when the water is high': 'joan pushed 2 new commits after your request', 'Show the moon': '1 new commit since your review', 'Use a bigger font': 'greta answered your request', 'Read the settings from a file': 'Your review is asked for', 'Draw the tide curve': 'zoe asked for changes' },
-    'Ready to merge': { 'Support a second display': 'Approved, ready to merge' },
-    'Not reviewed yet': { 'Show the time until high water': '', 'Speed up the build': '', 'Fix a typo in the README': '' },
-    'Waiting for others': { 'Speak the time aloud': 'Waiting for zoe to look again', 'Remember the last harbour': 'Waiting for willem' },
-    Drafts: { 'Draw the dial as SVG': 'Draft', 'Sketch: a round case': 'Draft' },
+    'To review': { 'Checks fail': null, 'Still being checked': { 'Read the settings from a file': 'Your review is asked for' }, 'Checks pass': { 'Show the time until high water': '', 'Show the moon': '1 new commit since your review', 'Fix a typo in the README': '' }, 'No checks': { 'Speed up the build': '' } },
+    Delivered: { 'Checks pass': { 'Beep when the water is high': 'joan pushed 2 new commits after your request' } },
+    'Not delivered yet': { 'Answered, no commits': { 'Use a bigger font': 'greta answered your request' }, 'Nothing new yet': { 'Remember the last harbour': 'You asked for changes 20 hours ago' } },
+    'Ready to merge': { '': { 'Support a second display': '' } },
+    'Your own': { 'You have to do something': { 'Draw the tide curve': 'zoe asked for changes' }, 'Waiting for others': { 'Speak the time aloud': 'Waiting for zoe to look again' }, Drafts: { 'Draw the dial as SVG': '' } },
+    Drafts: { '': { 'Sketch: a round case': '' } },
   };
-  for (const [part, all] of Object.entries(want)) t.check(`“${part}” holds the right ones`, JSON.stringify(Object.entries(list[part] ?? {}).sort()) === JSON.stringify(Object.entries(all).sort()), JSON.stringify(list[part]));
-  t.check('and in this order', Object.keys(list).join() === Object.keys(want).join(), Object.keys(list).join());
-  t.check('a draft says when something was pushed', await t.js("[...document.querySelectorAll('.item')].find((x) => x.innerText.includes('round case')).innerText.includes('1 new commit')"));
+  const tidy = (x) => JSON.stringify(Object.entries(x).filter(([, v]) => v).map(([k, v]) => [k, Object.entries(v).sort()]).sort());
+  for (const [stage, all] of Object.entries(want)) { await t.click(stage, '.stage'); await t.sleep(120); const list = await t.js(seen); await t.shot(`stage-${stage.replaceAll(' ', '-').toLowerCase()}`); t.check(`“${stage}” holds the right ones`, tidy(list) === tidy(all), JSON.stringify(list)); }
+  t.check('a draft says when something was pushed', await t.js("document.querySelector('.rows .item').innerText.includes('1 new commit')"));
+  await t.click('Held up', '.stage'); await t.sees('Nothing that is approved is held up'); await t.shot('stage-empty');
+  await t.click('All open', '.stage'); await t.sleep(200); t.check('all together, by stage and in their order', await t.js("[...document.querySelectorAll('.group h3')].map((x) => x.innerText).join()") === 'To review,Delivered,Not delivered yet,Ready to merge,Your own,Drafts', await t.js("[...document.querySelectorAll('.group h3')].map((x) => x.innerText).join()")); await t.shot('list');
 
   await t.click('Beep when', '.item .open'); await t.sees('You asked for changes yesterday'); await t.shot('back');
   t.check('the page says it too', await t.js("document.querySelector('.stand b').innerText") === 'joan pushed 2 new commits after your request');
@@ -42,17 +49,17 @@ export default async (t) => {
 
   // What the project's own checks say, in the list, on the page, and in the inbox. It changes without a click.
   const chip = (x) => t.js(`[...document.querySelectorAll('.item')].find((i) => i.innerText.includes(${JSON.stringify(x)}))?.querySelector('.chips')?.innerText ?? ''`);
-  t.check('says that something is being checked, that checks pass, and that they fail', (await chip('Read the settings')).includes('Being checked') && (await chip('Support a second')).includes('Checks pass') && (await chip('Draw the dial')).includes('Checks fail') && !/Check/.test(await chip('Speed up the build')), await chip('Read the settings'));
+  t.check('says that something is being checked, that checks pass, and that they fail', (await chip('Read the settings')).includes('1 of 2 checks done') && (await chip('Support a second')).includes('Checks pass') && (await chip('Draw the dial')).includes('Checks fail') && !/Check/.test(await chip('Speed up the build')), await chip('Read the settings'));
   await t.click('Read the settings', '.item .open'); await t.until("document.querySelector('.detail h1')?.innerText.includes('Read the settings')"); await t.click('Conversation', '.tabs button'); await t.click('Being checked', '.by button'); await t.sees('1 still runs, 1 passes'); t.check('and lists the single ones', await t.js("[...document.querySelectorAll('.checks li')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim()).join()") === 'test Being checked,lint Passes', await t.js("document.querySelector('.checks').innerText")); await t.shot('checks');
   t.edit((w) => { const p = w.pulls.find((p) => p.number === 36); p.commits.nodes[0].commit.statusCheckRollup.state = 'SUCCESS'; p.last.nodes[0].commit.statusCheckRollup.contexts.nodes[0].status = 'COMPLETED'; p.last.nodes[0].commit.statusCheckRollup.contexts.nodes[0].conclusion = 'SUCCESS'; });
   await t.until("document.querySelector('.by .chip')?.innerText.includes('Checks pass')"); await t.until("[...document.querySelectorAll('.item')].find((i) => i.innerText.includes('Read the settings')).innerText.includes('Checks pass')"); t.check('and follows them until they are done', true);
 
   // A part can be folded, stays that way, and the keys pass over it.
-  await t.click('Your turn', '.group .fold'); t.check('folds', !(await t.has('Beep when the water is high'))); await t.key('?'); await t.sees('What the signs mean'); await t.shot('legend'); await t.key('Escape'); await t.until("!document.querySelector('.sheet')");
-  await t.restart(); await t.sees('Support a second display'); t.check('and stays folded', !(await t.has('Beep when the water is high'))); await t.key('j'); await t.until("document.querySelector('.detail h1')?.innerText.includes('Support a second')"); t.check('the keys go on with what is shown', true); await t.click('Your turn', '.group .fold');
+  await t.click('Delivered', '.group .fold'); t.check('folds', !(await t.has('Beep when the water is high'))); await t.key('?'); await t.sees('What the signs mean'); await t.shot('legend'); await t.key('Escape'); await t.until("!document.querySelector('.sheet')");
+  await t.click('To review', '.group .fold'); await t.restart(); await t.sees('Support a second display'); t.check('and stays folded', !(await t.has('Beep when the water is high'))); await t.key('j'); await t.until("document.querySelector('.detail h1')?.innerText.includes('Remember the last')"); t.check('the keys go on with what is shown', true); await t.click('Delivered', '.group .fold'); await t.click('To review', '.group .fold');
 
-  await t.key('i'); await t.sees('Needs you'); await t.until("document.querySelectorAll('.need').length > 7"); const box = await t.js(seen); await t.shot('inbox'); t.check('with the checks', (await chip('Read the settings')).includes('Checks pass'), await chip('Read the settings'));
-  t.check('the inbox says the same', box['Your decision']?.['Beep when the water is high'] === 'joan pushed 2 new commits after your request' && box['Your decision']['Use a bigger font'] === 'greta answered your request' && box['Your pull requests']['Draw the tide curve'] === 'zoe asked for changes' && !JSON.stringify(box).includes('Speak the time'), JSON.stringify(box));
-  await t.key('2'); await t.sees('Clock shows 24:00'); await t.sleep(300); const issues = await t.js(seen); await t.shot('issues'); t.check('issues have parts too', issues['Your turn']?.['Clock shows 24:00 instead of 00:00'] === 'piet wrote last' && Object.keys(issues['Not looked at yet'] ?? {}).length === 4, JSON.stringify(issues));
-  await t.key('1'); await t.click('Merged', '.states button'); await t.sees('Show the date'); await t.sleep(200); await t.shot('merged'); await t.click('Show the date', '.item .open'); await t.sees('This is part of main'); await t.shot('page-merged');
+  await t.key('i'); await t.sees('Needs you'); await t.until("document.querySelectorAll('.need').length > 6"); const box = await t.js(seen); await t.shot('inbox'); t.check('with the checks', (await chip('Read the settings')).includes('Checks pass'), await chip('Read the settings'));
+  t.check('the inbox says the same', box.Delivered?.['Beep when the water is high'] === 'joan pushed 2 new commits after your request' && box['Answered, no commits']?.['Use a bigger font'] === 'greta answered your request' && box['Fix your pull requests']?.['Draw the tide curve'] === 'zoe asked for changes' && box['Ready to merge']?.['Support a second display'] === 'Approved, ready to merge' && box['To review']?.['Read the settings from a file'] === 'Your review is asked for' && !JSON.stringify(box).includes('Speak the time'), JSON.stringify(box));
+  await t.key('2'); await t.click('All open', '.stage'); await t.sees('Clock shows 24:00'); await t.sleep(300); const issues = await t.js(seen); await t.shot('issues'); t.check('issues have parts too', issues['Needs your answer']?.['Clock shows 24:00 instead of 00:00'] === 'piet wrote last' && Object.keys(issues.New ?? {}).length === 4, JSON.stringify(issues));
+  await t.key('1'); await t.click('Merged', '.stage'); await t.sees('Show the date'); await t.sleep(200); await t.shot('merged'); await t.click('Show the date', '.item .open'); await t.sees('This is part of main'); await t.shot('page-merged');
 };

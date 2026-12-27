@@ -5,7 +5,7 @@ export const options = { choices: { self_review: false }, book: { repos: [{ name
 export default async (t) => {
   const hook = `${t.world.bare}/hooks/pre-receive`, refs = (bare) => execFileSync('git', ['--git-dir', bare, 'for-each-ref', '--format=%(refname) %(subject)', 'refs/heads'], { encoding: 'utf8' });
   writeFileSync(hook, '#!/bin/sh\nwhile read old new ref; do case "$ref" in refs/heads/main) ;; refs/heads/*) echo "error: GH013: Repository rule violations found for $ref." >&2; echo "- Cannot create ref due to creations being restricted." >&2; exit 1;; esac; done\n'); chmodSync(hook, 0o755);
-  await t.sees('Speed up the build'); await t.key('2'); await t.sees('Clock shows 24:00'); await t.click('Clock shows 24:00', '.item .open'); await t.sees('What marlow says');
+  await t.sees('Speed up the build'); await t.all(); await t.key('2'); await t.sees('Clock shows 24:00'); await t.click('Clock shows 24:00', '.item .open'); await t.sees('What marlow says');
   await t.key('f'); await t.until("document.querySelector('.sheet')"); await t.click('Start', '.sheet .btn.main'); await t.sees('Open pull request', 60000);
 
   const work = `${t.home}/work/${readdirSync(`${t.home}/work`)[0]}/tide-clock`;

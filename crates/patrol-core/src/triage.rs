@@ -216,7 +216,7 @@ async fn work(job: &Job<'_>, shared: &std::sync::Mutex<Triage>) -> anyhow::Resul
         agent::tree(&files, ""),
     );
     let range = Range { onto: sha.clone(), base: sha.clone(), head: sha };
-    let desk = Desk { engine: job.engine, mirror: job.mirror, range: &range, files: &[], model: &model, session: &id, system: SYSTEM, spent: Default::default() };
+    let desk = Desk { engine: job.engine, mirror: job.mirror, range: &range, files: &[], model: &model, session: &id, system: SYSTEM, second: false, spent: Default::default() };
     let on = |what: &str, _: u32| {
         if !what.is_empty() {
             let copy = {

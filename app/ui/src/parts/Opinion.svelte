@@ -18,9 +18,11 @@
   const tone = $derived(r.verdict?.choice === 'approve' ? 'ok' : r.verdict?.choice === 'comment' ? 'mid' : 'bad');
   const says = $derived(!r.verdict ? '' : r.error ? 'This review is only half finished' : work ? { approve: 'The reviewers would take this', request_changes: 'The reviewers want changes', comment: 'The reviewers have a question', decline: 'The reviewers wouldn’t take this' }[r.verdict.choice] : { approve: 'The AI would approve this', request_changes: 'The AI would ask for changes', comment: 'The AI would only comment', decline: 'The AI would decline this' }[r.verdict.choice]);
   const order = ['open', 'unsure', '', 'solved'];
+  const solved = $derived(r.earlier.filter((x) => x.now === 'solved').length);
   let whole = $state(false);
 </script>
 
+{#if r.by && !work}<p class="from"><Icon name="person" size={14} /><span><b>Review by {r.by}</b>, whose AI read this version. It cost you nothing. To have a second opinion, run your own below.</span></p>{/if}
 {#if r.verdict}
   <div class="verdict {tone}" class:old={look === 'old'}>
     <Sign tone={look === 'old' ? 'calm' : mark[0]} icon={mark[1]} size={36} /><div>
@@ -48,7 +50,8 @@
 
 {#if r.since && r.state !== 'running'}
   <section class="since">
-    <h3>Since the last review</h3>
+    <h3>Since the last review{#if r.earlier.length}<span class="solved" class:ok={solved === r.earlier.length}>{solved} of {r.earlier.length} solved</span>{/if}</h3>
+    {#if r.kept}<p class="soft">So the review from before still holds. Nothing had to be read again.</p>{:else if r.again}<p class="soft">Only what is new was read, with everything in mind that was found before.</p>{/if}
     {#if r.since.lost}<p class="soft">The version from {ago(r.since.at)} isn't there any more, so nobody can say exactly what is new.</p>
     {:else if !r.since.files.length && !r.since.gone.length}<p class="soft">There are new commits, but the change itself is the same.</p>
     {:else}<p class="soft">Different from the version reviewed {ago(r.since.at)}: {[...r.since.files, ...r.since.gone].slice(0, 5).join(', ')}{r.since.files.length + r.since.gone.length > 5 ? ` and ${r.since.files.length + r.since.gone.length - 5} more` : ''}</p>{/if}
@@ -105,6 +108,7 @@
 {/if}
 
 <style>
+  .from { display: flex; gap: 10px; margin-bottom: 11px; color: var(--soft); } .from b { color: var(--text); } .from :global(svg) { flex: none; margin-top: 4px; } .solved { margin-left: 11px; font: 600 0.86em var(--sans); color: var(--mid); } .solved.ok { color: var(--ok); }
   .verdict { display: flex; gap: 14px; } .verdict > div { min-width: 0; } .weight { display: flex; align-items: center; gap: 8px; margin: 15px 0 8px; color: var(--t); font-weight: 650; } .weight span { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--tw); font-size: 0.86em; text-align: center; }
   .verdict { padding: 14px 17px 15px; border-radius: 11px; margin-bottom: 14px; } .verdict h2 { font-size: 1.22em; } .verdict p { margin-top: 3px; }
   .verdict.ok { background: var(--ok-wash); } .verdict.mid { background: var(--mid-wash); } .verdict.bad { background: var(--bad-wash); }

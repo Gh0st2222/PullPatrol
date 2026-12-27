@@ -87,6 +87,7 @@ fn run() {
             });
             app.manage(App { patrol: patrol.clone(), installer: Default::default() });
             tauri::async_runtime::spawn(patrol.clone().keep_watch());
+            tauri::async_runtime::spawn(patrol.clone().keep_team());
             tauri::async_runtime::spawn(patrol.keep_fresh());
             if let Some(w) = app.get_webview_window("main") {
                 frame::restore(&w, quiet);
@@ -112,6 +113,8 @@ fn run() {
         if let tauri::RunEvent::Exit = e {
             let patrol = &app.state::<App>().patrol;
             patrol.stop_all();
+            // The others needn't wait for what stops here. Without a connection the window closes all the same.
+            tauri::async_runtime::block_on(async { let _ = tokio::time::timeout(std::time::Duration::from_secs(4), patrol.leave()).await; });
             tauri::async_runtime::block_on(patrol.engine.shutdown());
         }
     });

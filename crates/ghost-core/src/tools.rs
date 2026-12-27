@@ -207,7 +207,7 @@ async fn permit_secret(c: &Ctx, why: &str, mut ask: Ask) -> Result<(), Output> {
 /// The site, when it needs an OK: the model has seen a secret, and an address can carry it away.
 fn unsafe_site(c: &Ctx, site: Option<String>) -> Option<String> {
     let site = site?;
-    let calm = c.live.mode() == Mode::Full || !c.live.peek(|s| s.meta.secrets) || c.live.sites.lock().unwrap().contains(&site);
+    let calm = c.live.mode() == Mode::Full || c.live.peek(|s| !s.meta.secrets || s.meta.any_site) || c.live.sites.lock().unwrap().contains(&site);
     (!calm).then_some(site)
 }
 
@@ -599,20 +599,23 @@ async fn permit_command(c: &Ctx, cmd: &str, about: &str, cwd: &Path) -> Result<b
         let (cmd, cwd) = (cmd.to_string(), cwd.to_path_buf());
         tokio::task::spawn_blocking(move || secrets::in_command(&cmd, &cwd)).await.map_err(anyhow::Error::from)?
     };
-    let site = unsafe_site(c, secrets::site_in_command(cmd));
-    let asks = matches!(verdict, Verdict::Ask(_)) || secret.is_some() && mode != Mode::Full || site.is_some();
-    match (verdict, secret, site) {
-        (Verdict::Deny(why), ..) => return Err(Output::fail(why)),
-        (v, Some(why), _) if mode != Mode::Full => {
+    let sites: Vec<String> = secrets::sites_in_command(cmd).into_iter().filter_map(|s| unsafe_site(c, Some(s))).collect();
+    let asks = matches!(verdict, Verdict::Ask(_)) || secret.is_some() && mode != Mode::Full || !sites.is_empty();
+    match (verdict, secret) {
+        (Verdict::Deny(why), _) => return Err(Output::fail(why)),
+        (v, Some(why)) if mode != Mode::Full => {
             let why = if let Verdict::Ask(more) = v { format!("{why}. {more}") } else { why.into() };
             permit_secret(c, &why, q).await?;
         }
-        (_, _, Some(site)) => {
-            q.always.clear();
-            q.trust = false;
-            permit(c, Verdict::Ask(format!("The agent has seen something secret in this session, and this contacts {site}")), q).await?;
+        _ if !sites.is_empty() => {
+            // Whoever trusts the agent here trusts it with sites too, because that is what this question is about.
+            let names = sites.join(" and ");
+            (q.always, q.sites) = (if severe { String::new() } else { format!("Allow {names} in this session") }, true);
+            if permit(c, Verdict::Ask(format!("The agent has seen something secret in this session, and this contacts {names}")), q).await? {
+                c.live.sites.lock().unwrap().extend(sites);
+            }
         }
-        (v, ..) => {
+        (v, _) => {
             if permit(c, v, q).await? {
                 if let Some(p) = prefix {
                     c.engine.allow_command(&c.home, &p);

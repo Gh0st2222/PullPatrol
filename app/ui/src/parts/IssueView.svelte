@@ -4,11 +4,12 @@
   import { app } from '../lib/store.svelte';
   import { issueStanding } from '../lib/state';
   import { ago, axisAsk, axisName, gradeName, kindName, lookIssue, model, money, nextName, sentName, standName, grab } from '../lib/words';
+  import Around from './Around.svelte';
   import Icon from './Icon.svelte';
   import Lamps from './Lamps.svelte';
   import Prose from './Prose.svelte';
   import Say from './Say.svelte';
-  import Legend from './Legend.svelte';
+  import Begin from './Begin.svelte';
   import Sheet from './Sheet.svelte';
   import Stand from './Stand.svelte';
   import Talk from './Talk.svelte';
@@ -19,7 +20,7 @@
   const newer = $derived(look === 'fresh' && t && i && t.seen && i.updated > t.seen && !t.sent.length);
   const open = $derived(i?.state === 'open');
   const w = $derived(i && app.works.find((w) => w.repo === app.name && w.issue === i.number));
-  const s = $derived(i ? issueStanding(i, t, w, app.account.user ?? '') : null);
+  const s = $derived(i ? issueStanding(i, t, w, app.account.user ?? '', app.mates('agent', i.number)[0]?.name) : null);
   const sort = $derived(['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE'].includes(app.repo?.permission ?? ''));
   const labels = $derived((t?.labels ?? []).filter((l) => !i?.labels.some((x) => x.name === l)));
   const effort: Record<string, string> = { small: 'Small', medium: 'Medium', large: 'Large' };
@@ -65,12 +66,12 @@
 {#if app.pageTrouble.issues}
   <div class="empty"><b>This couldn't be opened</b><span class="select">{app.pageTrouble.issues}</span><button class="btn" onclick={() => app.openIssue(app.sel.issues, true)}>Try again</button></div>
 {:else if !app.sel.issues}
-  <div class="empty mid-page"><h2>Choose an issue</h2><Legend kind="issues" /></div>
+  <Begin view="issues" />
 {:else if !page || !i}
   <div class="wait"><i class="pulse"></i><i class="pulse"></i></div>
 {:else}
   <header>
-    <div class="title"><h1 class="select">{i.title}</h1><button class="icon" title="Open on GitHub" aria-label="Open on GitHub" onclick={() => app.link(i.url)}><Icon name="link" /></button></div>
+    <div class="title"><h1 class="select">{i.title}</h1><button class="icon" title="Open on GitHub" aria-label="Open on GitHub" onclick={() => app.link(i.url)}><Icon name="link" /></button>{#if app.team && open && !app.given('issue', i.number)}<button class="btn small" title="Pass it on to a teammate" onclick={() => (app.handing = { kind: 'issue', number: i.number, title: i.title })}>Hand over</button>{/if}</div>
     <p class="by" style="padding-bottom: 11px; border-bottom: 1px solid var(--line); margin-bottom: 0">
       <span class="badge tone-{open ? 'good' : 'act'}"><Icon name={open ? 'issue' : 'check'} size={13} />{open ? 'Open' : 'Closed'}</span>
       <span>{#if i.avatar}<img src={media(i.avatar)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.display = 'none')} />{/if}<b>{i.mine ? 'You' : i.author}</b> opened this {ago(i.created)}</span><span class="faint">#{i.number}</span>
@@ -81,11 +82,12 @@
   </header>
 
   <div class="body">
+    {#if open}<Around kind="issue" number={i.number} />{/if}
     {#each t?.sent ?? [] as s}<p class="sent soft"><Icon name="check" size={13} />{sentName[s.what] ?? s.what} {ago(s.at)}</p>{/each}
     {#if w}
       <button class="agent" onclick={() => { app.sel.agents = w.id; app.go('agents'); }}><Icon name="bolt" /><span class="grow"><b>{standName(w)}</b><small>An agent has this issue{w.pr_number ? `. Its pull request is #${w.pr_number}` : ''}</small></span><Icon name="right" size={14} /></button>
     {/if}
-    {#if s && open && !w && !(t && look === 'fresh' && s.text === nextName[t.next])}<Stand {s} />{/if}
+    {#if s && open && !w && s.part !== 'team' && !(s.id === 'issue' && look === 'running') && !(t && look === 'fresh' && s.text === nextName[t.next])}<Stand {s} />{/if}
     {#if t && look === 'fresh'}
       <div class="verdict">
         <h2>{nextName[t.next]}</h2><p>{@html inline(t.why)}</p>
@@ -115,7 +117,7 @@
       {#if labels.length && sort && open}<p class="label"><span class="soft">Suggested labels</span>{#each labels as l}<span class="tag">{l}</span>{/each}<button class="btn small" onclick={() => also('label', { labels })}>Add {labels.length === 1 ? 'it' : 'them'}</button></p>{/if}
       <p class="faint foot">Read {ago(t.finished)} by {model(t.model)}{money(t.usage.cost) ? `, for ${money(t.usage.cost)}` : ''}. Nothing was run for this.</p>
     {:else if look === 'none' && open}
-      <div class="none"><div><h2>No AI has looked at this yet</h2><p class="soft">{t?.state === 'failed' ? `The last try didn't work out: ${t.error}` : 'It can read the code and say whether this is real, where it happens, and what is missing.'}</p><button class="btn main" onclick={() => app.triage([i.number])}>Look into it <kbd>R</kbd></button></div></div>
+      <div class="none"><div><h2>No AI has looked at this yet</h2><p class="soft">{t?.state === 'failed' ? `The last try didn't work out: ${t.error}` : 'It can read the code and say whether this is real, where it happens, and what is missing.'}</p><button class="btn" class:main={!app.mates('agent', i.number).length} onclick={() => app.triage([i.number])}>Look into it <kbd>R</kbd></button></div></div>
     {/if}
     <section><h3>What {i.author} says</h3><Prose html={page.html} none="There is no description." /></section>
     <section><h3>Conversation</h3><Say number={i.number} kind="issues" /><Talk said={page.said} author={i.author} /></section>

@@ -57,6 +57,7 @@ These variables help with tests:
 | `PULLPATROL_GH`, `PULLPATROL_GIT` | Another `gh`, and a folder with repositories to clone from instead of GitHub |
 | `PULLPATROL_QUIET` | Keeps the window off the screen |
 | `PULLPATROL_WATCH` | Seconds between two looks at GitHub |
+| `PULLPATROL_TEAM` | Seconds between two looks at the repository of a team |
 | `PULLPATROL_FRESH` | Seconds between two looks for a newer version |
 | `PULLPATROL_NOTICES` | A file that gets the notifications instead of Windows |
 | `GHOST_BASE_URL`, `GHOST_API_KEY` | Another address and key for the AI service |

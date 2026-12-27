@@ -4,19 +4,19 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 const repo = (name) => ({ name, about: '', private: false, branch: 'main', permission: 'ADMIN', viewer: 'ann', merges: ['merge'], labels: [] });
 export const options = { watch: 2, book: { repos: [repo('ann/tide-clock'), repo('ann/harbour-map')], rules: {} }, choices: { updates: true } };
 export default async (t) => {
-  await t.sees('Show the time until high water'); await t.key('i'); await t.sees('Needs you'); await t.until("document.querySelectorAll('.need').length > 3"); await t.shot('70-inbox');
-  t.check('new things and own ones stand apart', await t.js("[...document.querySelectorAll('.group h3')].map((x) => x.innerText).join()") === 'Your pull requests,Your answer,New', await t.js("[...document.querySelectorAll('.group h3')].map((x) => x.innerText).join()"));
+  await t.sees('Show the time until high water'); await t.all(); await t.key('i'); await t.sees('Needs you'); await t.sees('Not looked at yet'); await t.shot('70-inbox');
+  t.check('new things and own ones stand apart', await t.js("[...document.querySelectorAll('.group h3')].map((x) => x.innerText).join()") === 'Fix your pull requests,Needs your answer,Not looked at yet', await t.js("[...document.querySelectorAll('.group h3')].map((x) => x.innerText).join()"));
   // Something happens elsewhere, and appears by itself.
   t.edit((w) => { const p = structuredClone(w.pulls.find((p) => p.number === 15)); w.others = { pulls: [{ ...p, number: 5, title: 'A chart of the inner harbour', viewerLatestReviewRequest: { id: 'x' }, updatedAt: new Date().toISOString() }] }; w.release = { tag_name: 'v9.1.0', html_url: 'https://github.com/Gh0st2222/PullPatrol/releases/tag/v9.1.0' }; });
-  await t.sees('A chart of the inner harbour'); t.check('other repositories are in it, without a reload', await t.has('ann/harbour-map#5')); await t.shot('71-inbox-more');
-  const n = await t.js("document.querySelectorAll('.need').length"); await t.js("[...document.querySelectorAll('.need')].find((x) => x.innerText.includes('Fix a typo')).querySelector('.off').click()"); await t.until(`document.querySelectorAll('.need').length === ${n - 1}`);
-  await t.sleep(2500); t.check('what was put aside stays away', !(await t.js("document.querySelector('.rows').innerText.includes('Fix a typo')")));
-  t.edit((w) => { w.pulls.find((p) => p.number === 15).updatedAt = new Date().toISOString(); }); await t.until("document.querySelector('.rows').innerText.includes('Fix a typo')"); t.check('and comes back when something changes', true);
-  await t.click('Show the time until high water', '.need .open'); await t.sees('What the author says'); await t.shot('72-inbox-open');
+  await t.sees('A chart of the inner harbour'); t.check('what nobody has looked at is one line for each list', await t.js("[...document.querySelectorAll('.door')].map((x) => x.innerText.trim()).join()") === '3 pull requests in tide-clock,4 issues in tide-clock', await t.js("[...document.querySelectorAll('.door')].map((x) => x.innerText.trim()).join()")); t.check('other repositories are in it, without a reload', await t.has('ann/harbour-map#5')); await t.shot('71-inbox-more');
+  const n = await t.js("document.querySelectorAll('.need').length"); await t.js("[...document.querySelectorAll('.need')].find((x) => x.innerText.includes('Clock shows')).querySelector('.off').click()"); await t.until(`document.querySelectorAll('.need').length === ${n - 1}`);
+  await t.sleep(2500); t.check('what was put aside stays away', !(await t.js("document.querySelector('.rows').innerText.includes('Clock shows')")));
+  t.edit((w) => { w.issues.find((p) => p.number === 21).updatedAt = new Date().toISOString(); }); await t.until("document.querySelector('.rows').innerText.includes('Clock shows')"); t.check('and comes back when something changes', true);
+  await t.click('Clock shows', '.need .open'); await t.sees('What marlow says'); await t.shot('72-inbox-open'); await t.click('3 pull requests', '.door'); await t.sees('Speed up the build'); t.check('the line leads to what is new', await t.js("document.querySelector('.stage.on').innerText.includes('To review')"));
 
   // Lists follow GitHub by themselves too, and reviews of new ones start where that is wanted.
   await t.click('Settings', 'nav .item'); await t.sees('AI services'); await t.click('tide-clock', '.set nav button'); await t.js("document.querySelector('.set textarea').focus()"); await t.type('The clock hangs in a kitchen.'); await t.click('Review new pull requests by itself'); await t.until("document.querySelector('.set .sw.on')"); await t.shot('73-repo'); await t.key('Escape');
-  await t.key('1'); await t.sees('Speed up the build'); await t.sleep(300);
+  await t.key('1'); await t.click('All open', '.stage'); await t.sees('Speed up the build'); await t.sleep(300);
   execFileSync('git', ['--git-dir', t.world.bare, 'update-ref', 'refs/pull/17/head', t.world.heads[15]]);
   t.edit((w) => { const p = structuredClone(w.pulls.find((p) => p.number === 15)); const now = new Date(Date.now() + 2000).toISOString(); w.pulls.unshift({ ...p, number: 17, title: 'Fix a typo in the README', headRefOid: p.headRefOid, createdAt: now, updatedAt: now }); });
   await t.until("[...document.querySelectorAll('.item')].some((x) => x.innerText.includes('#17'))"); t.check('the open list follows', true);

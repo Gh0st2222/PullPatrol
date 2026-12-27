@@ -2,7 +2,7 @@
 export const options = { settings: { theme: 'day' } };
 export default async (t) => {
   const area = "document.querySelector('.sheet textarea')";
-  await t.sees('Show the time until high water'); await t.click('Show the time until high water', '.item .open'); await t.sees('What the author says');
+  await t.sees('Show the time until high water'); await t.all(); await t.click('Show the time until high water', '.item .open'); await t.sees('What the author says');
   // Both versions of a picture are there before any review.
   await t.click('Changes', '.tabs button'); await t.until("document.querySelectorAll('.media figure').length === 2"); t.check('edited pictures have both versions without a review', true);
   await t.until("[...document.querySelectorAll('.media img')].every((i) => i.naturalWidth > 0)");

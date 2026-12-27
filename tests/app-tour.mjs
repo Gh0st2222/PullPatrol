@@ -1,8 +1,8 @@
 // The whole way of a maintainer: look through pull requests, have them reviewed, decide, and give an issue to an agent.
 export const options = { choices: { signature: true } };
 export default async (t) => {
-  await t.sees('Show the time until high water');
-  t.check('all rows are dark at first', await t.js("document.querySelectorAll('.rows .lamps svg.dark.none').length") === 12);
+  await t.sees('Show the time until high water'); await t.all();
+  t.check('no row has lamps before a review', await t.js("document.querySelectorAll('.rows .lamps').length") === 0);
   await t.shot('01-start');
   await t.click('Show the time until high water');
   await t.sees('No AI has looked at this yet');

@@ -8,12 +8,14 @@
   import { brief, problems } from '../lib/problems';
   import { Follow } from '../lib/follow.svelte';
   import { after, checking, commits, standing } from '../lib/state';
+  import Around from './Around.svelte';
   import Ask from './Ask.svelte';
+  import Begin from './Begin.svelte';
   import Checks from './Checks.svelte';
+  import Clashes from './Clashes.svelte';
   import Compose from './Compose.svelte';
   import Files from './Files.svelte';
   import Icon from './Icon.svelte';
-  import Legend from './Legend.svelte';
   import Merge from './Merge.svelte';
   import Opinion from './Opinion.svelte';
   import Prose from './Prose.svelte';
@@ -25,7 +27,7 @@
   type Tab = 'about' | 'files' | 'talk' | 'ask' | 'media';
   let tab = $state<Tab>('about');
   let sheet = $state<Choice | 'merge' | null>(null);
-  let wish = $state(''), asking = $state(false);
+  let wish = $state(''), asking = $state(false), whole = $state(false);
   const page = $derived(app.page), p = $derived(page?.pull);
   const r = $derived(p && app.reviews[p.number]);
   const look = $derived(p ? see(r, p) : 'none');
@@ -34,8 +36,9 @@
   const badge = $derived(kinds[p?.draft && p.state === 'open' ? 'draft' : (p?.state ?? 'open')]);
   const check = $derived(checking[p?.checks ?? '']);
   let single = $state(false);
+  const waits = $derived(!!p && (app.waits('pull', p.number) >= 0 || !!app.reader(p)));
   /** Only one button is purple: the next step. */
-  const first = $derived(s?.group === 'merge' ? 'merge' : look === 'none' || look === 'old' ? 'review' : look === 'fresh' ? r?.verdict?.choice : '');
+  const first = $derived(s?.id === 'merge' ? 'merge' : waits ? '' : look === 'none' || look === 'old' ? 'review' : look === 'fresh' ? r?.verdict?.choice : '');
   /** The page says it large already. */
   const loud = $derived(first === 'review' && !(tab === 'about' && (!r || look === 'none')));
   const danger = $derived(app.wires.filter((w) => w.level === 'danger').length);
@@ -72,12 +75,12 @@
   let box = $state<HTMLDivElement>();
   $effect.pre(() => { void [app.sel.pulls, tab]; untrack(() => box && (box.scrollTop = 0)); });
   let last = 0;
-  $effect(() => { if (app.sel.pulls !== last) { single = false; last = app.sel.pulls; tab = 'about'; sheet = null; asking = false; wish = ''; onlyNew = false; } });
+  $effect(() => { if (app.sel.pulls !== last) { single = false; last = app.sel.pulls; tab = 'about'; sheet = null; asking = false; whole = false; wish = ''; onlyNew = false; } });
 
   /** What came since somebody looked, whatever is open now. */
   function whatsNew() { tab = 'files'; showNew(); }
   function jump(path: string, line: number) { tab = 'files'; onlyNew = false; app.goto = { path, line }; }
-  function review() { if (p && look !== 'running') app.review([p.number], wish.trim()); asking = false; wish = ''; }
+  function review() { if (p && look !== 'running') app.review([p.number], { text: wish.trim(), whole, own: look === 'fresh' && !!r?.by }); asking = false; whole = false; wish = ''; }
   /** Nobody can ask themselves for changes on GitHub. The same text can go to any AI instead. */
   const found = $derived(look === 'fresh' ? problems(r).length : 0);
   const copyable = $derived(!!p?.mine && found + marks > 0);
@@ -98,12 +101,12 @@
 {#if app.pageTrouble.pulls}
   <div class="empty"><b>This couldn't be opened</b><span class="select">{app.pageTrouble.pulls}</span><button class="btn" onclick={() => app.openPull(app.sel.pulls, true)}>Try again</button></div>
 {:else if !app.sel.pulls}
-  <div class="empty mid-page"><h2>Choose a pull request</h2><Legend /></div>
+  <Begin view="pulls" />
 {:else if !page || !p}
   <div class="wait"><i class="pulse"></i><i class="pulse"></i><i class="pulse"></i></div>
 {:else}
   <header>
-    <div class="title"><h1 class="select">{p.title}</h1><button class="icon" title="Open on GitHub" aria-label="Open on GitHub" onclick={() => app.link(p.url)}><Icon name="link" /></button></div>
+    <div class="title"><h1 class="select">{p.title}</h1><button class="icon" title="Open on GitHub" aria-label="Open on GitHub" onclick={() => app.link(p.url)}><Icon name="link" /></button>{#if app.team && open && !app.given('pull', p.number)}<button class="btn small" title="Pass it on to a teammate" onclick={() => (app.handing = { kind: 'pull', number: p.number, title: p.title })}>Hand over</button>{/if}</div>
     <p class="by">
       <span class="badge tone-{badge[0]}"><Icon name={badge[1]} size={13} />{badge[2]}</span>
       {#if check && open}<button class="chip tone-{check[0]}" title="What the project's own checks say about the newest commit" onclick={() => { tab = 'about'; single = true; if (box) box.scrollTop = 0; }}><Icon name={check[1]} size={12} />{check[2]}</button>{/if}
@@ -111,12 +114,14 @@
       <span class="n"><span class="ok">+{p.added}</span> <span class="bad">−{p.removed}</span></span>
       <span class="faint">#{p.number}, opened {ago(p.created)}{ago(p.updated) !== ago(p.created) ? `, last change ${ago(p.updated)}` : ''}</span>
     </p>
-    {#if s && open}
+    <!-- Somebody is at it, so nobody has to be told that it is untouched. -->
+    {#if s && open && !(s.id === 'new' && (waits || look === 'running'))}
       <Stand {s}>
         {#if s.id === 'replied'}<button class="btn small" onclick={() => (tab = 'talk')}>Read the answer</button>
-        {:else if seen && s.group === 'turn'}<button class="btn small" onclick={whatsNew}>See what is new</button>{/if}
+        {:else if seen && (s.tone === 'news' || s.tone === 'act')}<button class="btn small" onclick={whatsNew}>See what is new</button>{/if}
       </Stand>
     {/if}
+    {#if open}<Around kind="pull" number={p.number} {p} />{/if}
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'about'} class:on={tab === 'about'} onclick={() => (tab = 'about')}>Overview</button>
       <button role="tab" aria-selected={tab === 'files'} class:on={tab === 'files'} onclick={() => (tab = 'files')}>Changes<small>{p.files}</small></button>
@@ -138,8 +143,9 @@
       {#if open && page.checks.length}<Checks checks={page.checks} state={p.checks} bind:open={single} />{/if}
       {#each r?.sent ?? [] as s}<p class="sent soft"><Icon name="check" size={13} />{sentName[s.what] ?? s.what} {ago(s.at)}{#if s.url}, <button class="link" onclick={() => app.link(s.url)}>see it</button>{/if}</p>{/each}
       {#if danger}<Signs wires={app.wires} {jump} />{/if}
+      {#if open}<Clashes number={p.number} />{/if}
       {#if r && look !== 'none'}<Opinion {r} {look} {jump} />
-      {:else if open}
+      {:else if open && !waits}
         <div class="none">
           <span class="dark" aria-hidden="true"><i></i><i></i><i></i></span>
           <div><h2>No AI has looked at this yet</h2>
@@ -182,9 +188,9 @@
     <footer>
       {#if look === 'running'}<button class="btn" onclick={() => app.do('stop', { id: r!.id })}><Icon name="stop" size={13} />Stop the review</button>
       {:else if asking}
-        <form onsubmit={(e) => { e.preventDefault(); review(); }}><input class="field" use:grab bind:value={wish} placeholder="What should they look at in particular?" onkeydown={(e) => e.key === 'Escape' && (asking = false)} /><button class="btn main">Review</button></form>
+        <form onsubmit={(e) => { e.preventDefault(); review(); }}><input class="field" use:grab bind:value={wish} placeholder="What should they look at in particular? (optional)" onkeydown={(e) => e.key === 'Escape' && (asking = false)} />{#if look === 'old'}<button type="button" class="btn" role="switch" aria-checked={whole} title="Reads the whole change again, not only what is new. This costs more" onclick={() => (whole = !whole)}><i class="sw" class:on={whole}></i>Everything again</button>{/if}<button class="btn main">Review</button></form>
       {:else}
-        <span class="pair"><button class="btn" class:main={loud} onclick={review} title="Review (R)">{look === 'none' ? 'Review' : 'Review again'}</button><button class="btn" class:main={loud} aria-label="Review with a wish" title="Tell the reviewers what matters to you" onclick={() => (asking = true)}><Icon name="pencil" size={13} /></button></span>
+        <span class="pair"><button class="btn" class:main={loud} onclick={review} title={look === 'old' ? 'Reads what is new, with all that was found before (R)' : 'Review (R)'}>{look === 'none' ? 'Review' : look === 'old' ? 'Check the new commits' : r?.by ? 'Run my own review' : 'Review again'}</button><button class="btn" class:main={loud} aria-label="Review with a wish" title={look === 'old' ? 'Say what matters to you, or have everything read again' : 'Tell the reviewers what matters to you'} onclick={() => (asking = true)}><Icon name="pencil" size={13} /></button></span>
       {/if}
       <span class="grow brk"></span>
       {#if !asking}
@@ -204,7 +210,6 @@
 
 <style>
   .scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px; margin-bottom: 14px; } .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; } .seg button { height: 29px; padding: 0 13px; color: var(--soft); } .seg .on { background: var(--press); color: var(--text); font-weight: 550; }
-  .mid-page { margin: auto; max-width: 430px; } .mid-page h2 { font-size: 1.3em; color: var(--text); margin-bottom: 22px; }
   .facts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 15px; }
   .wait { padding: 30px; } .wait i { display: block; height: 13px; border-radius: 5px; background: var(--hover); margin-bottom: 13px; width: 70%; } .wait i:first-child { height: 22px; width: 50%; }
   .none { display: flex; gap: 20px; padding: 20px; border: 1px solid var(--line); border-radius: 11px; margin-bottom: 22px; } .none h2 { font-size: 1.15em; } .none p { margin: 3px 0 13px; max-width: 62ch; }

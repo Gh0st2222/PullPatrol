@@ -67,6 +67,8 @@ export const t = {
   shot: async (name) => { await sleep(260); const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${dir}/${name}.png`, Buffer.from(r.data, 'base64')); },
   click: async (text, sel = 'button') => { const p = await t.js(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].filter(e => e.getClientRects().length && !e.disabled).find(e => (e.textContent.trim() + '|' + (e.ariaLabel ?? '')).includes(${JSON.stringify(text)})); if (!e) return null; e.scrollIntoView({block:'nearest'}); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); if (!p) { t.check('find ' + text, false); return false; }
     await t.mouse('mouseMoved', p); await t.mouse('mousePressed', p); await t.mouse('mouseReleased', p); await sleep(120); return true; },
+  /** Shows everything that is open in all three lists, for tests that aren't about the stages. */
+  all: async () => { for (const k of ['3', '2', '1']) { await t.key(k); await t.click('All', '.stage'); } },
   mouse: (type, [x, y], more = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, ...more }),
   type: (text) => send('Input.insertText', { text }),
   key: async (key, mod = 0) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key.length === 1 && /[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : key, windowsVirtualKeyCode: codes[key] ?? key.toUpperCase().charCodeAt(0), modifiers: mod, ...(type === 'keyDown' && key.length === 1 && !mod ? { text: key } : type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}) }); await sleep(90); },

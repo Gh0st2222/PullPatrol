@@ -5,10 +5,13 @@ use crate::gh::{self, Issue, IssuePage, Page, Pull, PullPage, Repo, Slug};
 use crate::mirror::{Mirror, Range};
 use crate::post::{self, Remark};
 use crate::proc::git;
-use crate::review::{self, Choice, Finding, House, Material, Review, Sent, Since, State, Weight};
+use crate::overlap::{self, Clash};
+use crate::queue::{Item, Queue, Wish};
+use crate::review::{self, Before, Choice, Finding, House, Material, Review, Sent, Since, State, Weight};
 use crate::storage::{self, Use};
 use crate::store::{self, Book, Choices, Drafts, Key, Own};
 use crate::talk::{self, Talk, Turn};
+use crate::team::{self, Busy, Got, Note, Room, Team, Teams};
 use crate::triage::{self, Triage};
 use crate::tripwire::{self, Wire};
 use crate::update::{self, Update};
@@ -22,8 +25,10 @@ use ghost_core::util::{home, now_ms};
 use ghost_core::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use ghost_core::history::Usage;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Semaphore};
@@ -34,6 +39,14 @@ use tokio_util::sync::CancellationToken;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum News {
     Review { review: Box<Review> },
+    /// A review that began and isn't needed after all.
+    ReviewGone { repo: String, number: u64, id: String },
+    /// What waits for a reviewer, in its order.
+    Queue { queue: Queue },
+    /// What the teams are doing.
+    Teams { teams: Vec<Team> },
+    /// A teammate has reviewed this version already, so no review was started.
+    Reused { repo: String, number: u64, by: String },
     Triage { triage: Box<Triage> },
     Work { work: Box<Work> },
     WorkGone { id: String },
@@ -64,6 +77,15 @@ pub struct Fresh {
     pub files: Vec<File>,
 }
 
+/// How the wish to review something ended.
+enum Ended {
+    Done(Box<Review>),
+    /// This teammate is at it.
+    Theirs(String),
+    /// A teammate's review is there already.
+    There(Box<Review>),
+}
+
 type Sink = Arc<dyn Fn(News) + Send + Sync>;
 
 /// What ended, for the job that waits for it.
@@ -81,8 +103,16 @@ pub struct Patrol {
     /// Running jobs by the id of what they work on.
     cancels: Mutex<HashMap<String, CancellationToken>>,
     ends: Arc<Ends>,
-    review_seats: Arc<Semaphore>,
+    queue: Mutex<Queue>,
+    /// The queue as the window knows it.
+    queue_told: Mutex<String>,
+    /// This is the app, and not the tool for the terminal, so what waits is kept for the next start.
+    settled: AtomicBool,
     agent_seats: Arc<Semaphore>,
+    teams: Teams,
+    gather: tokio::sync::Notify,
+    /// The files that open pull requests change, by repository and number, with the version that was looked at.
+    touched: Mutex<HashMap<String, HashMap<u64, (String, Vec<String>)>>>,
     /// Diffs that were looked at, by repository and commits.
     diffs: Mutex<Vec<(String, Arc<Change>)>>,
     /// Open issues as last seen, to find doubles.
@@ -162,8 +192,11 @@ impl Patrol {
             let id = p.strip_prefix(&at).ok()?.components().next()?.as_os_str().to_string_lossy().into_owned();
             folders.lock().unwrap().get(&id).map(|w: &Work| w.repo.clone())
         });
-        let book = Book::load();
-        let (r, a) = (book.choices.reviews.clamp(1, 8), book.choices.agents.clamp(1, 8));
+        let mut book = Book::load();
+        if book.device.is_empty() {
+            book.device = ghost_core::util::id("pc");
+        }
+        let a = book.choices.agents.clamp(1, 8);
         Arc::new(Self {
             engine,
             book: Mutex::new(book),
@@ -174,8 +207,13 @@ impl Patrol {
             drafts: Mutex::new(store::drafts()),
             cancels: Default::default(),
             ends,
-            review_seats: Arc::new(Semaphore::new(r)),
+            queue: Mutex::new(Queue::load()),
+            queue_told: Default::default(),
+            settled: Default::default(),
             agent_seats: Arc::new(Semaphore::new(a)),
+            teams: Default::default(),
+            gather: Default::default(),
+            touched: Default::default(),
             diffs: Default::default(),
             issues: Default::default(),
             now: Default::default(),
@@ -197,7 +235,12 @@ impl Patrol {
     pub fn choices(&self) -> Choices {
         self.book.lock().unwrap().choices.clone()
     }
-    pub fn set_choices(&self, mut c: Choices) -> anyhow::Result<()> {
+    pub fn set_choices(self: &Arc<Self>, c: Choices) -> anyhow::Result<()> {
+        self.keep_choices(c)?;
+        self.pump();
+        Ok(())
+    }
+    fn keep_choices(&self, mut c: Choices) -> anyhow::Result<()> {
         (c.reviews, c.agents) = (c.reviews.clamp(1, 8), c.agents.clamp(1, 8));
         c.update_minutes = c.update_minutes.clamp(1, 1440);
         c.limit = if c.limit.is_finite() { c.limit.clamp(0.0, 100_000.0) } else { 0.0 };
@@ -206,14 +249,13 @@ impl Patrol {
         if (c.updates, c.update_minutes) != (b.choices.updates, b.choices.update_minutes) {
             self.renew.notify_one();
         }
-        for (seats, old, new) in [(&self.review_seats, b.choices.reviews, c.reviews), (&self.agent_seats, b.choices.agents, c.agents)] {
-            if new > old {
-                seats.add_permits(new - old);
-            } else if old > new {
-                // Seats in use are taken away when they become free.
-                let (s, n) = (seats.clone(), (old - new) as u32);
-                tokio::spawn(async move { if let Ok(p) = s.acquire_many(n).await { p.forget() } });
-            }
+        let (old, new) = (b.choices.agents.clamp(1, 8), c.agents);
+        if new > old {
+            self.agent_seats.add_permits(new - old);
+        } else if old > new {
+            // Seats in use are taken away when they become free.
+            let (s, n) = (self.agent_seats.clone(), (old - new) as u32);
+            tokio::spawn(async move { if let Ok(p) = s.acquire_many(n).await { p.forget() } });
         }
         b.choices = c;
         b.save()
@@ -299,7 +341,11 @@ impl Patrol {
         self.talks.lock().unwrap().retain(|k, _| { let gone = k.0.eq_ignore_ascii_case(name); if gone { store::drop_talk(&k.0, k.1) } !gone });
         self.engine.update_settings(|s| s.allowed_commands.retain(|k, _| !k.eq_ignore_ascii_case(name)))?;
         self.now.lock().unwrap().retain(|n| !n.name.eq_ignore_ascii_case(name));
+        self.queue.lock().unwrap().items.retain(|i| !i.repo.eq_ignore_ascii_case(name));
+        self.touched.lock().unwrap().remove(name);
+        self.teams.forget(None, name);
         let mut b = self.book.lock().unwrap();
+        b.rooms.iter_mut().for_each(|r| r.repos.retain(|x| !x.eq_ignore_ascii_case(name)));
         b.own.retain(|k, _| !k.eq_ignore_ascii_case(name));
         b.aside.retain(|k, _| !k.split('#').next().unwrap_or("").eq_ignore_ascii_case(name));
         b.repos.retain(|r| !r.name.eq_ignore_ascii_case(name));
@@ -322,15 +368,26 @@ impl Patrol {
         store::drop_review(id);
     }
 
-    /// The newest review of a pull request.
+    /// The review that counts for a pull request, whoever it comes from.
     pub fn review_of(&self, repo: &str, number: u64) -> Option<Review> {
-        self.reviews.lock().unwrap().values().filter(|r| r.number == number && r.repo == repo && r.work.is_empty()).max_by_key(|r| r.started).cloned()
+        let head = self.open_pull_of(repo, number).map(|p| p.head).unwrap_or_default();
+        let all = self.reviews_in(repo);
+        review::pick(all.iter().filter(|r| r.number == number && r.work.is_empty()), &head).cloned()
     }
     pub fn review(&self, id: &str) -> Option<Review> {
         self.reviews.lock().unwrap().get(id).cloned()
     }
+    /// The user's own reviews of a repository, and those of teammates.
     pub fn reviews_in(&self, repo: &str) -> Vec<Review> {
-        self.reviews.lock().unwrap().values().filter(|r| r.repo == repo).cloned().collect()
+        self.all_reviews().into_iter().filter(|r| r.repo == repo).collect()
+    }
+    fn all_reviews(&self) -> Vec<Review> {
+        let mut all: Vec<Review> = self.reviews.lock().unwrap().values().cloned().collect();
+        let me = self.me();
+        // What this account has shared itself comes back from the team, on the same computer and on others.
+        let known: HashSet<String> = all.iter().filter(|r| r.work.is_empty()).map(|r| if r.by.is_empty() { format!("{me}{}{}", r.number, r.head) } else { r.id.clone() }).collect();
+        all.extend(self.teams.reviews().into_iter().filter(|r| !known.contains(&r.id) && !(r.by.eq_ignore_ascii_case(&me) && known.contains(&format!("{me}{}{}", r.number, r.head)))));
+        all
     }
     pub fn triages_in(&self, repo: &str) -> Vec<Triage> {
         self.triages.lock().unwrap().values().filter(|t| t.repo == repo).cloned().collect()
@@ -438,10 +495,15 @@ impl Patrol {
         let now = m.pull(number, base).await?;
         let since = Self::compare(&m, &now, old, 0).await;
         ensure!(!since.lost, "The version you looked at isn't on GitHub any more, so nobody can say what is new.");
-        let mut files = m.diff(&Range { onto: old.into(), base: old.into(), head: now.head }).await?;
+        let files = Self::between(&m, &since, &now.head).await?;
+        Ok(Fresh { since, files })
+    }
+    /// The difference between two versions of a change.
+    async fn between(m: &Mirror, since: &Since, head: &str) -> anyhow::Result<Vec<File>> {
+        let mut files = m.diff(&Range { onto: since.head.clone(), base: since.head.clone(), head: head.into() }).await?;
         // The branch can also have taken in changes of others meanwhile. Those aren't part of this one.
         files.retain(|f| since.files.contains(&f.path) || since.gone.contains(&f.path));
-        Ok(Fresh { since, files })
+        Ok(files)
     }
 
     fn cached(&self, key: &str) -> Option<Arc<Change>> {
@@ -487,6 +549,14 @@ impl Patrol {
         self.model(wanted)
     }
 
+    /// The signed-in account.
+    fn me(&self) -> String {
+        self.book.lock().unwrap().repos.first().map(|r| r.viewer.clone()).unwrap_or_default()
+    }
+    fn open_pull_of(&self, repo: &str, number: u64) -> Option<Pull> {
+        self.now.lock().unwrap().iter().find(|n| n.name.eq_ignore_ascii_case(repo)).and_then(|n| n.pulls.iter().find(|p| p.number == number).cloned())
+    }
+
     fn begin(&self, id: &str) -> CancellationToken {
         let c = CancellationToken::new();
         self.cancels.lock().unwrap().insert(id.into(), c.clone());
@@ -509,54 +579,257 @@ impl Patrol {
         self.engine.stop_all();
     }
 
-    /// Starts a review of a pull request and returns at once.
-    pub fn start_review(self: &Arc<Self>, slug: &Slug, number: u64, title: &str, wish: &str) -> anyhow::Result<Review> {
-        let model = self.start(&self.choices().review_model)?;
+    // ---- the queue
+
+    pub fn queue(&self) -> Queue {
+        self.queue.lock().unwrap().clone()
+    }
+    /// Wants a pull request to be reviewed. It starts as soon as a reviewer is free and nothing holds it up.
+    pub fn want_review(self: &Arc<Self>, slug: &Slug, number: u64, title: &str, mut wish: Wish) -> anyhow::Result<()> {
+        self.start(&self.choices().review_model)?;
         let repo = slug.to_string();
-        let old = self.review_of(&repo, number);
-        if let Some(r) = old.as_ref().filter(|r| r.state == State::Running) {
-            return Ok(r.clone());
+        if self.reviews.lock().unwrap().values().any(|r| r.repo == repo && r.number == number && r.work.is_empty() && r.state == State::Running) {
+            return Ok(());
         }
-        let mut r = Review::new(&repo, number, title, &model);
-        r.step = "Waiting for its turn".into();
-        self.tell_review(&r);
-        let cancel = self.begin(&r.id);
-        let (me, slug, r2, wish) = (self.clone(), slug.clone(), r.clone(), wish.to_string());
-        tokio::spawn(async move {
-            let id = r2.id.clone();
-            let done = me.review_pull(&slug, r2, &wish, cancel).await;
-            me.end(&id);
-            // A review that didn't get anywhere doesn't replace one that did.
-            if done.state == State::Done {
-                let gone: Vec<String> = me.reviews.lock().unwrap().values().filter(|x| x.number == number && x.repo == done.repo && x.work.is_empty() && x.id != done.id).map(|x| x.id.clone()).collect();
-                gone.iter().for_each(|g| me.drop_review(g));
-            }
-            spend::add("review", &done.repo, done.usage.cost);
-            let _ = store::save_review(&done);
-        });
-        Ok(r)
+        // The review of somebody else doesn't answer this question.
+        wish.own |= !wish.text.trim().is_empty();
+        let mut item = Item::new("pull", &repo, number, title, wish);
+        item.checks = !item.wish.now && self.choices().wait_checks && self.open_pull_of(&repo, number).is_some_and(|p| p.checks == "run");
+        self.line_up(item);
+        Ok(())
+    }
+    /// The same for a look into an issue.
+    pub fn want_triage(self: &Arc<Self>, slug: &Slug, number: u64, now: bool) -> anyhow::Result<()> {
+        self.start(&self.choices().review_model)?;
+        let key = (slug.to_string(), number);
+        if self.triages.lock().unwrap().get(&key).is_some_and(|t| t.state == State::Running) {
+            return Ok(());
+        }
+        let title = self.now.lock().unwrap().iter().find(|n| n.name == key.0).and_then(|n| n.issues.iter().find(|i| i.number == number).map(|i| i.title.clone())).unwrap_or_default();
+        self.line_up(Item::new("issue", &key.0, number, &title, Wish { now, ..Default::default() }));
+        Ok(())
+    }
+    fn line_up(self: &Arc<Self>, mut item: Item) {
+        let limit = self.choices().reviews;
+        {
+            let mut q = self.queue.lock().unwrap();
+            // A click counts also while the queue stands still, as long as somebody is free.
+            item.wish.now |= !q.paused.is_empty() && q.busy < limit && !item.checks;
+            q.add(item);
+        }
+        self.pump();
+    }
+    pub fn queue_shift(self: &Arc<Self>, id: &str, by: i64) {
+        self.queue.lock().unwrap().shift(id, by);
+        self.pump();
+    }
+    pub fn queue_drop(self: &Arc<Self>, id: &str) {
+        self.queue.lock().unwrap().remove(id);
+        self.pump();
+    }
+    /// Starts something at once, whatever it was waiting for.
+    pub fn queue_now(self: &Arc<Self>, id: &str) {
+        if let Some(i) = self.queue.lock().unwrap().items.iter_mut().find(|i| i.id == id) {
+            (i.wish.now, i.wish.own) = (true, i.wish.own || i.hold == "team");
+        }
+        self.pump();
+    }
+    pub fn queue_pause(self: &Arc<Self>, on: bool) {
+        self.queue.lock().unwrap().paused = if on { "user" } else { "" }.into();
+        self.pump();
     }
 
-    async fn review_pull(self: &Arc<Self>, slug: &Slug, mut r: Review, wish: &str, cancel: CancellationToken) -> Review {
-        let seat = tokio::select! { s = self.review_seats.clone().acquire_owned() => s.ok(), _ = cancel.cancelled() => None };
+    /// Whether something keeps this one from being reviewed. None if a teammate's review of the same version is there, so that nothing has to be done.
+    fn hold(&self, i: &Item) -> Option<(String, String)> {
+        let free = (String::new(), String::new());
+        if i.wish.now || i.kind != "pull" {
+            return Some(free);
+        }
+        let p = self.open_pull_of(&i.repo, i.number);
+        if let Some(room) = self.room_of(&i.repo).filter(|_| !i.wish.own) {
+            let head = p.as_ref().map(|p| p.head.clone()).unwrap_or_default();
+            if self.theirs(&i.repo, i.number, &head).is_some() {
+                return None;
+            }
+            if let Some(who) = self.teams.reviewer(&room, &self.me(), &self.book().device, &i.repo, i.number, &head) {
+                return Some(("team".into(), who));
+            }
+        }
+        Some(match p.filter(|_| i.checks).map(|p| p.checks).as_deref() { Some("run") => ("checks".into(), String::new()), Some("bad") => ("failed".into(), String::new()), _ => free })
+    }
+
+    /// Starts what may start, and tells the window how the queue looks then.
+    fn pump(self: &Arc<Self>) {
+        let c = self.choices();
+        let (mut start, mut there) = (vec![], vec![]);
+        let q = {
+            let mut q = self.queue.lock().unwrap();
+            let holds: Vec<_> = q.items.iter().map(|i| self.hold(i)).collect();
+            let mut keep = holds.iter();
+            q.items.retain(|i| { let stays = keep.next().is_some_and(Option::is_some); if !stays { there.push(i.clone()) } stays });
+            for (i, h) in q.items.iter_mut().zip(holds.into_iter().flatten()) {
+                (i.hold, i.who) = h;
+            }
+            if q.items.is_empty() {
+                q.paused.clear();
+            } else if spend::check(c.limit).is_err() {
+                q.paused = "limit".into();
+            } else if q.paused == "limit" {
+                q.paused.clear();
+            }
+            while let Some(i) = q.next(c.reviews.clamp(1, 8)) {
+                start.push(i);
+            }
+            q.clone()
+        };
+        let text = json!(q).to_string();
+        if *self.queue_told.lock().unwrap() != text {
+            *self.queue_told.lock().unwrap() = text;
+            if self.settled.load(Ordering::Relaxed) {
+                q.save();
+            }
+            (self.sink)(News::Queue { queue: q });
+            self.gather.notify_one();
+        }
+        for i in there {
+            if let Some(r) = self.open_pull_of(&i.repo, i.number).and_then(|p| self.theirs(&i.repo, i.number, &p.head)) {
+                self.reuse(&r);
+            }
+        }
+        for i in start {
+            if i.kind == "issue" { self.launch_triage(i) } else { self.launch_review(i) }
+        }
+    }
+    /// A reviewer is free again.
+    fn seat_free(self: &Arc<Self>) {
+        {
+            let mut q = self.queue.lock().unwrap();
+            q.busy = q.busy.saturating_sub(1);
+        }
+        self.pump();
+        self.gather.notify_one();
+    }
+
+    fn launch_review(self: &Arc<Self>, item: Item) {
+        let model = self.model(&self.choices().review_model);
+        let mut r = Review::new(&item.repo, item.number, &item.title, model.as_deref().unwrap_or(""));
+        self.tell_review(&r);
+        let cancel = self.begin(&r.id);
+        let me = self.clone();
+        tokio::spawn(async move {
+            let id = r.id.clone();
+            let end = match (model, Slug::parse(&item.repo)) {
+                (Ok(_), Ok(slug)) => me.review_pull(&slug, r, &item.wish, cancel).await,
+                (Err(e), _) | (_, Err(e)) => {
+                    (r.state, r.error, r.finished, r.step) = (State::Failed, e.to_string(), now_ms(), String::new());
+                    me.tell_review(&r);
+                    Ended::Done(Box::new(r))
+                }
+            };
+            match end {
+                Ended::Done(done) => {
+                    // A review that didn't get anywhere doesn't replace one that did.
+                    if done.state == State::Done {
+                        let gone: Vec<String> = me.reviews.lock().unwrap().values().filter(|x| x.number == done.number && x.repo == done.repo && x.work.is_empty() && x.id != done.id).map(|x| x.id.clone()).collect();
+                        gone.iter().for_each(|g| me.drop_review(g));
+                    }
+                    spend::add("review", &done.repo, done.usage.cost);
+                    let _ = store::save_review(&done);
+                }
+                Ended::Theirs(who) => {
+                    me.forget_review(&item, &id);
+                    let mut q = me.queue.lock().unwrap();
+                    q.items.insert(0, Item { hold: "team".into(), who, wish: Wish { now: false, ..item.wish }, ..item });
+                }
+                Ended::There(review) => {
+                    me.forget_review(&item, &id);
+                    me.reuse(&review);
+                }
+            }
+            me.end(&id);
+            me.seat_free();
+        });
+    }
+    /// It had begun, and then a teammate was quicker.
+    fn forget_review(&self, i: &Item, id: &str) {
+        self.reviews.lock().unwrap().remove(id);
+        (self.sink)(News::ReviewGone { repo: i.repo.clone(), number: i.number, id: id.into() });
+    }
+
+    // ---- reviews
+
+    /// What a full review costs here, as far as anybody can say: this one, or the average of the user's own.
+    fn worth(&self, r: Option<&Review>) -> (u64, f64) {
+        let tokens = |u: &Usage| u.input + u.output;
+        if let Some(r) = r.filter(|r| !r.again && tokens(&r.usage) > 0) {
+            return (tokens(&r.usage), r.usage.cost);
+        }
+        let all = self.reviews.lock().unwrap();
+        let full: Vec<&Review> = all.values().filter(|r| r.by.is_empty() && r.work.is_empty() && !r.again && r.whole() && tokens(&r.usage) > 0).collect();
+        let n = full.len().max(1);
+        (full.iter().map(|r| tokens(&r.usage)).sum::<u64>() / n as u64, full.iter().map(|r| r.usage.cost).sum::<f64>() / n as f64)
+    }
+    /// A teammate's review took the place of an own one.
+    fn reuse(&self, r: &Review) {
+        let (tokens, cost) = self.worth(None);
+        spend::save("team", &format!("{}#{}@{}", r.repo, r.number, r.head), tokens, cost);
+        (self.sink)(News::Reused { repo: r.repo.clone(), number: r.number, by: r.by.clone() });
+    }
+    /// A teammate's finished review of exactly this version.
+    fn theirs(&self, repo: &str, number: u64, head: &str) -> Option<Review> {
+        let me = self.me();
+        self.teams.reviews().into_iter().filter(|r| r.number == number && r.head == head && r.repo.eq_ignore_ascii_case(repo) && !r.by.eq_ignore_ascii_case(&me) && r.whole()).max_by_key(|r| r.finished)
+    }
+
+    async fn review_pull(self: &Arc<Self>, slug: &Slug, mut r: Review, wish: &Wish, cancel: CancellationToken) -> Ended {
+        let (room, me, device) = (self.room_of(&r.repo), self.me(), self.book().device);
         let begin = async {
-            ensure!(seat.is_some(), "Stopped.");
-            r.step = "Fetching the change".into();
-            self.tell_review(&r);
             let page = gh::pull_page(slug, r.number).await?;
+            r.title.clone_from(&page.pull.title);
             let m = Mirror::at(slug);
             let range = tokio::select! { x = m.pull(r.number, &page.pull.base) => x?, _ = cancel.cancelled() => bail!("Stopped.") };
-            // What was found last time, if there are other commits now.
-            let old = self.reviews.lock().unwrap().values().filter(|x| x.repo == r.repo && x.number == r.number && x.work.is_empty() && x.state == State::Done && x.head != range.head).max_by_key(|x| x.started).cloned();
-            if let Some(o) = old {
-                let since = Self::compare(&m, &range, &o.head, o.started).await;
-                r.follow(&o, since);
+            r.head.clone_from(&range.head);
+            if let Some(room) = &room {
+                r.step = "Asking the team".into();
+                self.tell_review(&r);
+                if let Some(t) = self.theirs(&r.repo, r.number, &range.head).filter(|_| !wish.own) {
+                    return Ok(Err(Ended::There(Box::new(t))));
+                }
+                if let Got::Theirs(who) = self.teams.claim(room, &me, &device, &r.repo, r.number, &range.head, wish.own).await {
+                    return Ok(Err(Ended::Theirs(who)));
+                }
+                self.gather.notify_one();
+                r.step = "Fetching the change".into();
             }
-            let material = self.material(slug, page, &r.model, wish).await;
-            anyhow::Ok((m, range, material))
+            let mut material = self.material(slug, page, &r.model, &wish.text).await;
+            // What was found last time, if there are other commits now. It can be a teammate's review as well.
+            let old = self.all_reviews().into_iter().filter(|x| x.repo == r.repo && x.number == r.number && x.work.is_empty() && x.whole() && x.head != range.head).max_by_key(|x| x.started);
+            if let Some(o) = &old {
+                if let Some(kept) = self.build_on(&m, &range, &mut r, o, &mut material, wish.whole).await {
+                    return Ok(Ok((m, range, material, old, Some(kept))));
+                }
+            }
+            anyhow::Ok(Ok((m, range, material, old, None)))
         };
-        match begin.await {
-            Ok((m, range, material)) => review::run(review::Job { engine: &self.engine, mirror: &m, range, material, cancel, tell: &|r| self.tell_review(r) }, r).await,
+        let done = match begin.await {
+            Ok(Err(other)) => return other,
+            Ok(Ok((_, _, _, old, Some(kept)))) => {
+                self.tell_review(&kept);
+                let (tokens, cost) = self.worth(old.as_ref());
+                spend::save("same", &format!("{}#{}@{}", kept.repo, kept.number, kept.head), tokens, cost);
+                kept
+            }
+            Ok(Ok((m, range, material, old, None))) => {
+                let done = review::run(review::Job { engine: &self.engine, mirror: &m, range, material, cancel, tell: &|r| self.tell_review(r) }, r).await;
+                if done.again && done.whole() {
+                    let (tokens, cost) = self.worth(old.as_ref());
+                    let (less, cheaper) = (tokens.saturating_sub(done.usage.input + done.usage.output), cost - done.usage.cost);
+                    if less > 0 {
+                        spend::save("again", &format!("{}#{}@{}", done.repo, done.number, done.head), less, cheaper);
+                    }
+                }
+                done
+            }
             Err(e) => {
                 (r.state, r.error) = if cancel.is_cancelled() { (State::Stopped, String::new()) } else { (State::Failed, e.to_string()) };
                 r.axes.iter_mut().for_each(|a| a.state = State::Stopped);
@@ -564,7 +837,38 @@ impl Patrol {
                 self.tell_review(&r);
                 r
             }
+        };
+        if let Some(room) = &room {
+            if done.whole() {
+                let _ = self.teams.share(room, &me, &done).await;
+            }
+            self.teams.release(room, &done.repo, done.number, &done.head).await;
         }
+        Ended::Done(Box::new(done))
+    }
+
+    /// Lets a review go on from an earlier one: only what is new since then is read, with everything that was said then.
+    /// Gives back a finished review if the change itself is still the same, because then there is nothing to read.
+    async fn build_on(&self, m: &Mirror, range: &Range, r: &mut Review, old: &Review, material: &mut Material, all: bool) -> Option<Review> {
+        let since = Self::compare(m, range, &old.head, old.started).await;
+        r.follow(old, since.clone());
+        if all || since.lost {
+            return None;
+        }
+        let new = Self::between(m, &since, &range.head).await.ok()?;
+        if new.is_empty() && material.wish.trim().is_empty() && old.verdict.as_ref().is_some_and(|v| v.held.is_empty()) {
+            let mut kept = old.carried(r, since, &range.head, &range.base);
+            let v = kept.verdict.clone().unwrap_or_default();
+            kept.verdict = Some(review::decide(&kept, v.choice, &v.why, !material.failing.is_empty()));
+            return Some(kept);
+        }
+        let size = |l: &[File]| l.iter().map(|f| f.added as usize + f.removed as usize).sum::<usize>();
+        let whole = m.diff(range).await.map(|f| size(&f)).unwrap_or(0);
+        // When nearly everything was written anew, the difference to the old version only confuses.
+        if size(&new) * 5 < whole * 4 || new.is_empty() {
+            material.before = Some(Before { review: old.clone(), new });
+        }
+        None
     }
 
     async fn material(&self, slug: &Slug, page: PullPage, model: &str, wish: &str) -> Material {
@@ -572,7 +876,7 @@ impl Patrol {
         let pictures = if see { media::for_model(&page.html, slug).await } else { vec![] };
         let p = page.pull;
         let passed = page.checks.iter().filter(|c| c.state == "ok").map(|c| c.name.clone()).collect();
-        Material { passed, title: p.title, description: page.text, author: p.author, newcomer: p.newcomer, said: page.said, closes: page.closes, failing: page.checks.into_iter().filter(|c| c.state == "bad").map(|c| c.name).collect(), pictures, wish: wish.into(), house: self.house(&slug.to_string()) }
+        Material { passed, title: p.title, description: page.text, author: p.author, newcomer: p.newcomer, said: page.said, closes: page.closes, failing: page.checks.into_iter().filter(|c| c.state == "bad").map(|c| c.name).collect(), pictures, wish: wish.into(), house: self.house(&slug.to_string()), before: None }
     }
 
     // ---- questions
@@ -636,42 +940,41 @@ impl Patrol {
 
     // ---- issues
 
-    pub fn start_triage(self: &Arc<Self>, slug: &Slug, number: u64) -> anyhow::Result<()> {
-        let model = self.start(&self.choices().review_model)?;
-        let key = (slug.to_string(), number);
-        if self.triages.lock().unwrap().get(&key).is_some_and(|t| t.state == State::Running) {
-            return Ok(());
-        }
-        let mut t = Triage::new(&key.0, &Issue { number, ..Default::default() }, &model);
-        t.step = "Waiting for its turn".into();
+    fn launch_triage(self: &Arc<Self>, item: Item) {
+        let model = self.model(&self.choices().review_model);
+        let key = (item.repo.clone(), item.number);
+        let mut t = Triage::new(&key.0, &Issue { number: item.number, title: item.title, ..Default::default() }, model.as_deref().unwrap_or(""));
+        t.step = "Reading the issue".into();
         let cancel = self.begin(&t.id);
-        let before = self.triages.lock().unwrap().get(&key).cloned();
-        if let Some(b) = &before {
+        if let Some(b) = self.triages.lock().unwrap().get(&key).filter(|_| t.title.is_empty()) {
             t.title.clone_from(&b.title);
         }
         self.tell_triage(&t);
-        let (me, slug) = (self.clone(), slug.clone());
+        let me = self.clone();
         tokio::spawn(async move {
             let id = t.id.clone();
-            let done = me.triage(&slug, t, cancel).await;
-            me.end(&id);
+            let done = me.triage(t, model.err(), cancel).await;
             spend::add("issue", &done.repo, done.usage.cost);
             let _ = store::save_triage(&done);
+            me.end(&id);
+            me.seat_free();
         });
-        Ok(())
     }
 
-    async fn triage(self: &Arc<Self>, slug: &Slug, mut t: Triage, cancel: CancellationToken) -> Triage {
-        let seat = tokio::select! { s = self.review_seats.clone().acquire_owned() => s.ok(), _ = cancel.cancelled() => None };
+    async fn triage(self: &Arc<Self>, mut t: Triage, trouble: Option<anyhow::Error>, cancel: CancellationToken) -> Triage {
         let begin = async {
-            ensure!(seat.is_some(), "Stopped.");
-            let page = gh::issue_page(slug, t.number).await?;
+            if let Some(e) = trouble {
+                return Err(e);
+            }
+            let slug = Slug::parse(&t.repo)?;
+            let page = gh::issue_page(&slug, t.number).await?;
             let see = self.choices().pictures && self.engine.model(&t.model).vision;
-            let pictures = if see { media::for_model(&page.html, slug).await } else { vec![] };
-            anyhow::Ok((self.repo(slug).await?, page, pictures))
+            let pictures = if see { media::for_model(&page.html, &slug).await } else { vec![] };
+            anyhow::Ok((self.repo(&slug).await?, page, pictures))
         };
         match begin.await {
             Ok((repo, page, pictures)) => {
+                let slug = &Slug::parse(&t.repo).expect("it was read before");
                 (t.title, t.seen, t.step) = (page.issue.title.clone(), page.issue.updated.clone(), "Reading the issue".into());
                 self.tell_triage(&t);
                 let others = self.issues.lock().unwrap().get(&slug.to_string()).cloned().unwrap_or_default();
@@ -857,15 +1160,10 @@ impl Patrol {
         let model = self.model(&self.choices().review_model)?;
         let mut r = Review::new(&w.repo, 0, &w.title, &model);
         r.work.clone_from(&w.id);
-        let old = self.review(&w.review_before).filter(|o| o.state == State::Done && o.head != range.head);
-        if let Some(o) = old {
-            let since = Self::compare(m, &range, &o.head, o.started).await;
-            r.follow(&o, since);
-        }
         self.tell_review(&r);
         self.change_work(&w.id, |x| x.review.clone_from(&r.id))?;
         let page = gh::issue_page(&Slug::parse(&w.repo)?, w.issue).await?;
-        let material = Material {
+        let mut material = Material {
             title: w.pr_title.clone(),
             description: w.pr_body.clone(),
             author: "an AI agent".into(),
@@ -877,7 +1175,12 @@ impl Patrol {
             pictures: vec![],
             house: self.house(&w.repo),
             wish: format!("An AI agent wrote this. Its report may claim more than is true. These commands really ran:\n{}", w.ran.iter().rev().take(25).rev().map(|r| format!("- {} ({})", ghost_core::util::clip(r.command.lines().next().unwrap_or(""), 160), if r.ok { "worked" } else { "failed" })).collect::<Vec<_>>().join("\n")),
+            before: None,
         };
+        // Round after round, only what the agent has changed since then is read.
+        if let Some(o) = self.review(&w.review_before).filter(|o| o.whole() && o.head != range.head) {
+            let _ = self.build_on(m, &range, &mut r, &o, &mut material, false).await;
+        }
         let done = review::run(review::Job { engine: &self.engine, mirror: m, range, material, cancel: cancel.clone(), tell: &|r| self.tell_review(r) }, r).await;
         let old: Vec<String> = self.reviews.lock().unwrap().values().filter(|x| x.work == w.id && x.id != done.id).map(|x| x.id.clone()).collect();
         old.iter().for_each(|g| self.drop_review(g));
@@ -1073,6 +1376,8 @@ impl Patrol {
 
     /// Looks at GitHub every few minutes, and cleans up twice a day. Runs as long as the app does.
     pub async fn keep_watch(self: Arc<Self>) {
+        self.settled.store(true, Ordering::Relaxed);
+        self.pump();
         let (mut cleaned, mut quick) = (None::<Instant>, 0);
         loop {
             let news = self.look().await;
@@ -1084,7 +1389,9 @@ impl Patrol {
             // Checks of a build server are done after a few minutes, so while some run it looks every minute. Not for ever: some never end.
             let checking = self.now.lock().unwrap().iter().any(|n| n.pulls.iter().any(|p| p.checks == "run"));
             quick = if !checking || news { 0 } else { quick + 1 };
-            let usual = if c.watch == 0 { 12 * 3600 } else if checking && quick < 30 { 60 } else { c.watch as u64 * 60 };
+            // A review that waits for checks has to hear of their end, also when nobody wanted regular looks.
+            let waits = self.queue.lock().unwrap().items.iter().any(|i| i.hold == "checks");
+            let usual = if waits && quick < 90 { 60 } else if c.watch == 0 { 12 * 3600 } else if checking && quick < 30 { 60 } else { c.watch as u64 * 60 };
             let pause = std::env::var("PULLPATROL_WATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(usual);
             tokio::select! { _ = tokio::time::sleep(Duration::from_secs(pause)) => {}, _ = self.nudge.notified() => {} }
         }
@@ -1138,10 +1445,199 @@ impl Patrol {
             changed
         };
         self.follow_works().await;
+        self.look_at_files().await;
+        {
+            // Nobody has to review what is merged or closed.
+            let now = self.now.lock().unwrap().clone();
+            self.queue.lock().unwrap().items.retain(|i| i.kind != "pull" || !now.iter().any(|n| n.whole && n.name == i.repo && !n.pulls.iter().any(|p| p.number == i.number)));
+        }
         let news = !changed.is_empty();
         (self.sink)(News::Looked { at: now_ms(), trouble, changed });
         self.review_new();
+        self.pump();
+        self.gather.notify_one();
         news
+    }
+
+    /// Which files the open pull requests change. Asked for once for every version, and only used to warn, so nothing is said when it fails.
+    async fn look_at_files(&self) {
+        let now = self.now.lock().unwrap().clone();
+        for n in &now {
+            let Ok(slug) = Slug::parse(&n.name) else { continue };
+            let todo: Vec<&Pull> = {
+                let mut all = self.touched.lock().unwrap();
+                let known = all.entry(n.name.clone()).or_default();
+                known.retain(|k, _| n.pulls.iter().any(|p| p.number == *k));
+                n.pulls.iter().filter(|p| known.get(&p.number).is_none_or(|(head, _)| *head != p.head)).collect()
+            };
+            for some in todo.chunks(40) {
+                let Ok(got) = gh::touched(&slug, &some.iter().map(|p| p.number).collect::<Vec<_>>()).await else { break };
+                let mut all = self.touched.lock().unwrap();
+                let known = all.entry(n.name.clone()).or_default();
+                for (p, (number, files)) in some.iter().zip(got) {
+                    known.insert(number, (p.head.clone(), files));
+                }
+            }
+        }
+    }
+    /// Pull requests of a repository that solve the same issue or change the same files as another one.
+    pub fn overlaps(&self, repo: &str) -> BTreeMap<u64, Vec<Clash>> {
+        let Some(pulls) = self.now.lock().unwrap().iter().find(|n| n.name == repo).map(|n| n.pulls.clone()) else { return Default::default() };
+        let files = self.touched.lock().unwrap().get(repo).map(|m| m.iter().map(|(k, (_, f))| (*k, f.clone())).collect()).unwrap_or_default();
+        overlap::find(&pulls, &files)
+    }
+
+    // ---- the team
+
+    /// The team this repository is shared with.
+    fn room_of(&self, repo: &str) -> Option<Room> {
+        self.book.lock().unwrap().rooms.iter().find(|r| r.has(repo)).cloned()
+    }
+    fn a_room(&self, name: &str) -> anyhow::Result<Room> {
+        self.book.lock().unwrap().rooms.iter().find(|r| r.name.eq_ignore_ascii_case(name)).cloned().ok_or_else(|| anyhow!("You aren't in this team."))
+    }
+    pub fn teams(&self) -> Vec<Team> {
+        let (b, me) = (self.book(), self.me());
+        b.rooms.iter().map(|r| self.teams.view(r, &me, &b.device)).collect()
+    }
+    /// Reads what the teams are doing and tells them what happens here. Runs as long as the app does.
+    pub async fn keep_team(self: Arc<Self>) {
+        let _ = self.book.lock().unwrap().save();
+        let mut tidied = None::<Instant>;
+        loop {
+            let rooms = self.book().rooms;
+            for r in &rooms {
+                self.meet(r).await;
+            }
+            if !rooms.is_empty() {
+                (self.sink)(News::Teams { teams: self.teams() });
+                self.pump();
+                // Only once it is known what is open.
+                if tidied.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600)) && !self.now.lock().unwrap().is_empty() {
+                    tidied = Some(Instant::now());
+                    for r in &rooms {
+                        self.tidy_room(r).await;
+                    }
+                }
+            }
+            let active = self.teams().iter().any(|t| t.people.iter().any(|p| !p.busy.is_empty())) || self.running() > 0;
+            let usual = if rooms.is_empty() { 3600 } else if active { 20 } else { 45 };
+            let pause = std::env::var("PULLPATROL_TEAM").ok().and_then(|s| s.parse().ok()).unwrap_or(usual);
+            tokio::select! { _ = tokio::time::sleep(Duration::from_secs(pause)) => {}, _ = self.gather.notified() => tokio::time::sleep(Duration::from_millis(300)).await }
+        }
+    }
+    async fn meet(&self, room: &Room) {
+        let (me, device) = (self.me(), self.book().device);
+        if me.is_empty() {
+            return;
+        }
+        let open: HashSet<(String, u64)> = self.now.lock().unwrap().iter().flat_map(|n| n.pulls.iter().map(|p| (n.name.to_lowercase(), p.number))).collect();
+        if let Ok(new) = self.teams.read(room, &me, &|repo, n| open.contains(&(repo.to_lowercase(), n))).await {
+            for r in new {
+                (self.sink)(News::Review { review: Box::new(r) });
+            }
+            let _ = self.teams.say(room, &me, &device, self.busy(room, false)).await;
+        }
+    }
+    async fn tidy_room(&self, room: &Room) {
+        // Only where all open ones are known, or something that is still open would be taken away.
+        let now = self.now.lock().unwrap().clone();
+        if room.repos.iter().all(|r| now.iter().any(|n| n.whole && n.name.eq_ignore_ascii_case(r))) {
+            self.teams.tidy(room, &self.me(), &now.iter().flat_map(|n| n.pulls.iter().map(|p| (n.name.to_lowercase(), p.number))).collect()).await;
+        }
+    }
+    /// What this computer is doing in the repositories of a room. `last` is what stays when the program is closed.
+    fn busy(&self, room: &Room, last: bool) -> Vec<Busy> {
+        let mut out = vec![];
+        if !last {
+            out.extend(self.reviews.lock().unwrap().values().filter(|r| r.state == State::Running && r.work.is_empty()).map(|r| Busy { id: r.id.clone(), kind: "review".into(), repo: r.repo.clone(), number: r.number, title: r.title.clone(), head: r.head.clone(), stage: "run".into(), since: r.started, ..Default::default() }));
+            out.extend(self.triages.lock().unwrap().values().filter(|t| t.state == State::Running).map(|t| Busy { id: t.id.clone(), kind: "issue".into(), repo: t.repo.clone(), number: t.number, title: t.title.clone(), stage: "run".into(), since: t.started, ..Default::default() }));
+            out.extend(self.queue.lock().unwrap().items.iter().map(|i| Busy { id: i.id.clone(), kind: if i.kind == "issue" { "issue" } else { "review" }.into(), repo: i.repo.clone(), number: i.number, title: i.title.clone(), stage: "queue".into(), since: i.at, ..Default::default() }));
+        }
+        out.extend(self.works().into_iter().filter(|w| !w.is_over() && !matches!(w.stage, Stage::Opened | Stage::Nothing) && !(last && w.busy())).map(|w| Busy { id: w.id.clone(), kind: "agent".into(), repo: w.repo.clone(), number: w.issue, title: w.title.clone(), head: String::new(), stage: json!(w.stage).as_str().unwrap_or("").into(), since: w.created, pull: w.pr_number, files: w.files.iter().take(60).cloned().collect() }));
+        out.retain(|b| room.has(&b.repo));
+        out
+    }
+    /// The program closes. What was reserved is free again, so that nobody has to wait for it.
+    pub async fn leave(&self) {
+        let (me, device) = (self.me(), self.book().device);
+        let open: Vec<Review> = self.reviews.lock().unwrap().values().filter(|r| r.work.is_empty() && !r.head.is_empty()).cloned().collect();
+        for room in self.book().rooms {
+            for r in open.iter().filter(|r| room.has(&r.repo)) {
+                self.teams.release(&room, &r.repo, r.number, &r.head).await;
+            }
+            let _ = self.teams.say(&room, &me, &device, self.busy(&room, true)).await;
+        }
+    }
+    pub fn gather_soon(&self) {
+        self.gather.notify_one();
+    }
+
+    fn keep_room(&self, name: &str, repos: Vec<String>) -> anyhow::Result<()> {
+        {
+            let mut b = self.book.lock().unwrap();
+            // A repository is shared with one team, or nobody could say whose word counts.
+            b.rooms.iter_mut().filter(|r| !r.name.eq_ignore_ascii_case(name)).for_each(|r| r.repos.retain(|x| !repos.contains(x)));
+            match b.rooms.iter_mut().find(|r| r.name.eq_ignore_ascii_case(name)) {
+                Some(r) => r.repos = repos,
+                None => b.rooms.push(Room { name: name.into(), repos }),
+            }
+            b.save()?;
+        }
+        self.gather.notify_one();
+        Ok(())
+    }
+    /// Makes a private repository for a new team.
+    pub async fn make_team(&self, name: &str, repos: Vec<String>) -> anyhow::Result<String> {
+        let room = team::make(name).await?;
+        self.keep_room(&room, repos)?;
+        Ok(room)
+    }
+    pub async fn join_team(&self, room: &str, invite: u64, repos: Vec<String>) -> anyhow::Result<String> {
+        let slug = Slug::parse(room)?;
+        if invite > 0 {
+            team::accept(invite).await?;
+        }
+        let room = team::check(&slug).await?;
+        self.keep_room(&room, repos)?;
+        Ok(room)
+    }
+    pub fn share_repos(&self, room: &str, repos: Vec<String>) -> anyhow::Result<()> {
+        let old = self.a_room(room)?;
+        old.repos.iter().filter(|r| !repos.contains(r)).for_each(|r| self.teams.forget(None, r));
+        self.keep_room(room, repos)
+    }
+    /// Leaves a team on this computer. Its repository stays, because it belongs to the others too.
+    pub async fn leave_team(&self, room: &str) -> anyhow::Result<()> {
+        let old = self.a_room(room)?;
+        let _ = self.teams.say(&old, &self.me(), &self.book().device, vec![]).await;
+        old.repos.iter().for_each(|r| self.teams.forget(Some(&old.name), r));
+        self.teams.forget(Some(&old.name), "");
+        let mut b = self.book.lock().unwrap();
+        b.rooms.retain(|r| r.name != old.name);
+        b.save()?;
+        drop(b);
+        (self.sink)(News::Teams { teams: self.teams() });
+        Ok(())
+    }
+    pub async fn team_members(&self, room: &str) -> anyhow::Result<team::Members> {
+        team::members(&self.a_room(room)?).await
+    }
+    /// Passes something on to a teammate.
+    pub async fn hand_over(&self, repo: &str, number: u64, kind: &str, title: &str, to: &str, text: &str) -> anyhow::Result<()> {
+        let room = self.room_of(repo).context("This repository isn't shared with a team.")?;
+        let n = Note { id: ghost_core::util::id("n"), from: self.me(), to: to.into(), kind: kind.into(), repo: repo.into(), number, title: title.into(), text: text.into(), at: now_ms() };
+        self.teams.hand_over(&room, n).await?;
+        (self.sink)(News::Teams { teams: self.teams() });
+        Ok(())
+    }
+    /// Done with something that was handed over, or taken back.
+    pub async fn put_down(&self, id: &str) -> anyhow::Result<()> {
+        for room in self.book().rooms {
+            self.teams.put_down(&room, id).await?;
+        }
+        (self.sink)(News::Teams { teams: self.teams() });
+        Ok(())
     }
 
     /// What has become of the pull requests that agents wrote.
@@ -1194,18 +1690,20 @@ impl Patrol {
         }
         let now = self.now.lock().unwrap().clone();
         let new = now.iter().filter_map(|n| own.get(&n.name).filter(|o| o.auto).map(|o| (n, o.since))).flat_map(|(n, since)| n.pulls.iter().filter(move |p| !p.draft && watch::ms(&p.created) > since).map(move |p| (n, p)));
-        for (n, p) in new.filter(|(n, p)| self.review_of(&n.name, p.number).is_none()).take(3) {
+        let waits = self.queue().items;
+        for (n, p) in new.filter(|(n, p)| self.review_of(&n.name, p.number).is_none() && !waits.iter().any(|i| i.is("pull", &n.name, p.number))).take(3) {
             if let Ok(s) = Slug::parse(&n.name) {
-                let _ = self.start_review(&s, p.number, &p.title, "");
+                let _ = self.want_review(&s, p.number, &p.title, Wish::default());
             }
         }
     }
 
     pub fn inbox(&self) -> Vec<Need> {
-        let (now, reviews, works, book) = (self.now.lock().unwrap().clone(), self.reviews.lock().unwrap().values().cloned().collect::<Vec<_>>(), self.works(), self.book());
+        let (now, reviews, works, book) = (self.now.lock().unwrap().clone(), self.all_reviews(), self.works(), self.book());
         let me = book.repos.first().map(|r| r.viewer.clone()).unwrap_or_default();
         let asks: Vec<String> = works.iter().filter(|w| w.busy() && self.engine.snapshot(&w.session).is_ok_and(|s| s["asks"].as_array().is_some_and(|a| !a.is_empty()))).map(|w| w.id.clone()).collect();
-        watch::needs(&now, &reviews, &works, &me, &asks, &book.aside)
+        let notes: Vec<Note> = self.teams().into_iter().flat_map(|t| t.notes).collect();
+        watch::needs(&now, &reviews, &works, &me, &asks, &notes, &book.aside)
     }
     /// Puts something out of the inbox until it changes.
     pub fn put_aside(&self, keys: &[String]) -> anyhow::Result<()> {
@@ -1326,6 +1824,11 @@ impl Patrol {
     fn note_sent(&self, slug: &Slug, number: u64, what: &str, url: &str) {
         let sent = Sent { what: what.into(), at: now_ms(), url: url.into() };
         if let Some(mut r) = self.review_of(&slug.to_string(), number) {
+            // Somebody decided with a teammate's review in front of them, so an own one wasn't needed. It is kept here with what became of it.
+            if !r.by.is_empty() && !r.by.eq_ignore_ascii_case(&self.me()) && r.whole() {
+                let (tokens, cost) = self.worth(None);
+                spend::save("team", &format!("{}#{}@{}", r.repo, r.number, r.head), tokens, cost);
+            }
             r.sent.push(sent.clone());
             self.tell_review(&r);
             let _ = store::save_review(&r);

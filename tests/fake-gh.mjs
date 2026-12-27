@@ -1,5 +1,6 @@
 // Stands in for GitHub's `gh`. What it knows is in gh.json in PullPatrol's folder, and every call that changes something is noted in gh.log.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 const home = process.env.PULLPATROL_HOME, args = process.argv.slice(2);
 const no = (text, body) => { if (body) process.stdout.write(JSON.stringify(body)); console.error(text); process.exit(1); };
@@ -24,6 +25,7 @@ for (const p of w.pulls.filter((p) => p.number >= 40 && !p.still && p.state === 
 // Which commits a pull request has. Asked for once for each version, because every question starts Git.
 for (const p of w.pulls.filter((p) => !p.still && p.log?.of !== p.headRefOid)) { let nodes = []; try { nodes = git('log', '--reverse', '-20', '--format=%H%x09%cI%x09%an%x09%s', `refs/heads/main..${p.headRefOid}`).split('\n').filter(Boolean).map((l) => { const [oid, committedDate, name, messageHeadline] = l.split('\t'); return { commit: { oid, committedDate, messageHeadline, author: { name, user: null } } }; }); } catch {} p.log = { of: p.headRefOid, nodes }; p.recent = { nodes }; p.commits.totalCount = nodes.length || 1; save(); }
 for (const p of w.pulls) { p.opinions ??= { nodes: [] }; p.newest = { nodes: (p.thread?.nodes ?? []).slice(-1) }; }
+for (const p of w.pulls) { p.solves = p.closingIssuesReferences; const c = p.commits.nodes[0]?.commit?.statusCheckRollup, all = p.last?.nodes[0]?.commit?.statusCheckRollup?.contexts?.nodes; if (c && all) c.contexts = { checkRunCount: all.length, checkRunCountsByState: Object.entries(Object.groupBy(all, (x) => x.conclusion ?? x.status)).map(([state, l]) => ({ state, count: l.length })), statusContextCount: 0, statusContextCountsByState: [] }; }
 const issue = (i) => ({ ...i, newest: { nodes: i.thread.nodes.slice(-1) } });
 
 if (args[1] === 'graphql') {
@@ -31,7 +33,7 @@ if (args[1] === 'graphql') {
   const many = [...q.matchAll(/(r\d+):repository\(owner:"([^"]+)",name:"([^"]+)"\)/g)];
   if (many.length) {
     const open = (l) => l.filter((x) => x.state === 'OPEN').slice(0, 50);
-    say({ data: Object.fromEntries(many.map(([, id, o, n]) => { const r = w.repos.find((r) => r.nameWithOwner === `${o}/${n}`), here = r?.nameWithOwner === 'ann/tide-clock'; return [id, r ? { nameWithOwner: r.nameWithOwner, viewerPermission: r.viewerPermission, pullRequests: { nodes: here ? open(w.pulls) : w.others?.pulls ?? [] }, issues: { nodes: here ? open(w.issues).map(issue) : [] } } : null]; })) });
+    say({ data: Object.fromEntries(many.map(([, id, o, n]) => { const r = w.repos.find((r) => r.nameWithOwner === `${o}/${n}`), here = r?.nameWithOwner === 'ann/tide-clock'; return [id, r ? { nameWithOwner: r.nameWithOwner, viewerPermission: r.viewerPermission, pullRequests: here ? page(w.pulls.filter((x) => x.state === 'OPEN'), {}) : { pageInfo: { hasNextPage: false }, nodes: w.others?.pulls ?? [] }, issues: { nodes: here ? open(w.issues).map(issue) : [] } } : null]; })) });
   } else if (q.includes('search(query')) {
     const words = v.q.split(/\s+/).filter((x) => !/^(repo|is|sort):/.test(x)).map((x) => x.toLowerCase());
     if (!v.q.startsWith('repo:ann/tide-clock ')) no('the search left the repository');
@@ -41,7 +43,9 @@ if (args[1] === 'graphql') {
     const r = w.repos.find((r) => r.nameWithOwner.toLowerCase() === `${v.o}/${v.n}`.toLowerCase());
     if (!r) no('gh: Could not resolve to a Repository', { data: { repository: null }, errors: [{ message: `Could not resolve to a Repository with the name '${v.o}/${v.n}'.` }] });
     const here = r.nameWithOwner === 'ann/tide-clock', state = /states:\[(\w+)\]/.exec(q)?.[1];
-    const repository = q.includes('pullRequest(number') ? { pullRequest: here && w.pulls.find((p) => p.number === v.i) || null }
+    const which = [...q.matchAll(/p(\d+):pullRequest\(number:/g)].map((m) => +m[1]);
+    const repository = which.length ? Object.fromEntries(which.map((n) => { const p = w.pulls.find((p) => p.number === n); let files = p?.touches ?? []; if (p && !p.touches) try { files = git('diff', '--name-only', `main...${p.headRefOid}`).split('\n').filter(Boolean); } catch {} return [`p${n}`, { files: { nodes: files.map((path) => ({ path })) } }]; }))
+      : q.includes('pullRequest(number') ? { pullRequest: here && w.pulls.find((p) => p.number === v.i) || null }
       : q.includes('issue(number') ? { issue: here && w.issues.find((p) => p.number === v.i) || null }
       : q.includes('pullRequests(first') ? { pullRequests: page(here ? w.pulls.filter((p) => p.state === state) : [], v) }
       : q.includes('issues(first') ? { issues: page(here ? w.issues.filter((p) => p.state === state).map(issue) : [], v) } : r;
@@ -50,13 +54,39 @@ if (args[1] === 'graphql') {
   process.exit(0);
 }
 
-const method = args.includes('-X') ? args[args.indexOf('-X') + 1] : 'GET', path = args[1] === '-X' ? args[3] : args[1];
+const method = args.includes('-X') ? args[args.indexOf('-X') + 1] : 'GET', path = args[1] === '-X' ? args[3] : args[1] === '-i' ? args[2] : args[1];
 if (method !== 'GET') appendFileSync(`${home}/gh.log`, JSON.stringify({ method, path, input }) + '\n');
 if (path.startsWith('repos/Gh0st2222/PullPatrol/')) w.release ? (say(w.release), process.exit(0)) : no('gh: Not Found (HTTP 404)', { message: 'Not Found' });
 // The fork of somebody who isn't Ann.
 const fork = `${w.viewer}/tide-clock`, forked = w.bare.replace('/ann/', `/${w.viewer}/`);
 if (path === 'repos/ann/tide-clock/forks' && w.viewer !== 'ann') { if (!existsSync(forked)) execFileSync('git', ['clone', '-q', '--bare', w.bare, forked], { stdio: 'ignore' }); say({ full_name: fork }); process.exit(0); }
 if (path.startsWith(`repos/${fork}/branches`) && existsSync(forked)) { say([{ name: 'main' }]); process.exit(0); }
+// A team's repository: files that are only written with the version that was there before, and created once.
+const sum = (x) => createHash('sha1').update(x).digest('hex'), room = w.room;
+if (path === 'user/repos' && method === 'POST') { const name = `${w.viewer}/${input.name}`; w.room = { name, files: {}, members: [w.viewer], invited: [] }; w.repos.push({ ...w.repos[1], nameWithOwner: name, isPrivate: input.private, viewerPermission: 'ADMIN' }); save(); say({ full_name: name }); process.exit(0); }
+if (path.startsWith('user/repos?')) { say((w.rooms ?? []).map((full_name) => ({ full_name, name: full_name.split('/')[1] }))); process.exit(0); }
+if (path.startsWith('user/repository_invitations')) { if (method === 'PATCH') { w.invites = []; save(); say(''); } else say(w.invites ?? []); process.exit(0); }
+if (/^repos\/ann\/tide-clock\/collaborators/.test(path)) { say((w.helpers ?? []).map((login) => ({ login, type: 'User' }))); process.exit(0); }
+if (room && path.startsWith(`repos/${room.name}/`)) {
+  const at = path.slice(`repos/${room.name}/`.length), file = decodeURIComponent(/^contents\/([^?]+)/.exec(at)?.[1] ?? '');
+  if (at.startsWith('git/trees/')) {
+    const tag = `"${sum(JSON.stringify(room.files))}"`;
+    if (args.includes(`If-None-Match: ${tag}`)) { process.stdout.write('HTTP/2.0 304 Not Modified\r\n\r\n'); console.error('gh: HTTP 304'); process.exit(1); }
+    say(`HTTP/2.0 200 OK\r\nEtag: ${tag}\r\n\r\n${JSON.stringify({ tree: Object.entries(room.files).map(([p, text]) => ({ path: p, type: 'blob', size: text.length, sha: sum(text) })) })}`);
+  } else if (at.startsWith('git/blobs/')) say(Object.values(room.files).find((x) => sum(x) === at.slice(10)) ?? no('gh: Not Found (HTTP 404)', { message: 'Not Found' }));
+  else if (file) {
+    const old = room.files[file];
+    if (method === 'GET') old === undefined ? no('gh: Not Found (HTTP 404)', { message: 'Not Found' }) : say({ sha: sum(old), content: Buffer.from(old).toString('base64').replace(/(.{60})/g, '$1\n') });
+    if (old !== undefined && !input.sha) no('gh: Invalid request.\n\n"sha" wasn\'t supplied. (HTTP 422)', { message: 'Invalid request.\n\n"sha" wasn\'t supplied.' });
+    if (input.sha && input.sha !== sum(old ?? '')) no(`gh: ${file} does not match ${input.sha} (HTTP 409)`, { message: `${file} does not match ${input.sha}` });
+    if (method === 'DELETE') delete room.files[file]; else room.files[file] = Buffer.from(input.content, 'base64').toString();
+    save(); say({ content: method === 'DELETE' ? null : { sha: sum(room.files[file]) } });
+  } else if (/^collaborators\/(.+)$/.test(at) && method === 'PUT') { room.invited.push(at.split('/')[1]); save(); say({}); }
+  else if (at.startsWith('collaborators')) say(room.members.map((login) => ({ login, type: 'User' })));
+  else if (at.startsWith('invitations')) say(room.invited.map((login) => ({ invitee: { login, type: 'User' } })));
+  else no('gh: Not Found (HTTP 404)', { message: 'Not Found' });
+  process.exit(0);
+}
 const m = /^repos\/ann\/tide-clock\/(.+)$/.exec(path)?.[1] ?? no('gh: Not Found (HTTP 404)', { message: 'Not Found' });
 const now = () => new Date().toISOString().replace(/\.\d+/, '');
 const said = (text, more = {}) => ({ author: { login: w.viewer, avatarUrl: '' }, authorAssociation: 'OWNER', body: text, bodyHTML: `<p>${text}</p>`, createdAt: now(), url: `https://github.com/ann/tide-clock/issues/1#c${Date.now()}`, ...more });

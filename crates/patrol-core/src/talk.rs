@@ -86,7 +86,7 @@ pub async fn run(job: Job<'_>, before: &[Turn], mut t: Turn) -> Turn {
             start.push_str(&format!("\n\n# What an earlier review said\n\n{}\n{}", r.brief.as_ref().map_or("", |b| b.summary.as_str()), found.join("\n")));
         }
         let first = with_pictures(start, job.material.pictures.clone());
-        let desk = Desk { engine: job.engine, mirror: job.mirror, range: &job.range, files: &files, model: job.model, session: &t.id, system: SYSTEM, spent: Default::default() };
+        let desk = Desk { engine: job.engine, mirror: job.mirror, range: &job.range, files: &files, model: job.model, session: &t.id, system: SYSTEM, second: false, spent: Default::default() };
         let check = |v: &Value| if v["text"].as_str().is_some_and(|s| !s.trim().is_empty()) { Ok(()) } else { Err("`text` is missing".to_string()) };
         let on = |what: &str, _: u32| {
             if !what.is_empty() {

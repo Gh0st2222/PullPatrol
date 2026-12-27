@@ -8,6 +8,8 @@
   let assign = $state(c.assign), tell = $state(c.tell_issue), mode = $state('auto'), note = $state(''), busy = $state(false), error = $state('');
   const items = $derived(app.claims.map((n) => app.issues?.items.find((i) => i.number === n) ?? (app.issue?.issue.number === n ? app.issue.issue : { number: n, title: '' })));
   const fork = $derived(!['ADMIN', 'MAINTAIN', 'WRITE'].includes(app.repo?.permission ?? ''));
+  /** Work that is being done already. */
+  const others = $derived(app.claims.flatMap((n) => { const m = app.mates('agent', n)[0], pull = app.issues?.items.find((i) => i.number === n)?.pulls[0]; return [...(m ? [`An agent of ${m.name} works on #${n} already.`] : []), ...(pull ? [`Pull request #${pull} is open for #${n} already.`] : [])]; }));
   const close = () => (app.sheet = null);
   async function go() {
     if (busy) return;
@@ -28,6 +30,7 @@
   <h2>{items.length === 1 ? 'Give this issue to an agent' : `Give ${items.length} issues to agents`}</h2>
   <ul>{#each items as i}<li><span class="faint">#{i.number}</span> {i.title}</li>{/each}</ul>
   <p class="soft">{items.length === 1 ? 'The agent works' : `Each agent works on one issue, ${app.settings!.choices.agents} at a time,`} in a fresh copy of the repository. It shows the problem with a test, fixes it, and runs the project's checks. {app.settings!.choices.self_review ? 'Then the three reviewers look at the result.' : ''} You decide whether it becomes a pull request.</p>
+  {#each others as o}<p class="mid" role="note">{o}</p>{/each}
   <textarea class="field" rows="3" use:grab bind:value={note} placeholder={items.length === 1 ? 'Anything it should know? (optional)' : 'Anything they should know? (optional)'} aria-label="Note for the agent"></textarea>
   <h3>On GitHub, right away</h3>
   <button class="check" role="switch" aria-checked={assign} onclick={() => (assign = !assign)}><i class="sw" class:on={assign}></i><span>Assign {items.length === 1 ? 'the issue' : 'the issues'} to me<small>Others see that someone is on it</small></span></button>

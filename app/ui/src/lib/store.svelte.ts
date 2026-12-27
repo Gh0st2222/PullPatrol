@@ -1,12 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Account, Ask, DiffFile, Entry, Issue, IssuePage, Model, Need, Own, Page, Pull, PullPage, Remark, Repo, Review, Service, Settings, Shot, Since, Talk, Triage, Wire, Work } from './types';
+import type { Account, Ask, Busy, Clash, DiffFile, Entry, Issue, IssuePage, Model, Need, Own, Page, Pull, PullPage, Queue, Remark, Repo, Review, Service, Settings, Shot, Since, Talk, Team, Triage, Wire, Wish, Work } from './types';
 
 export type View = 'inbox' | 'pulls' | 'issues' | 'agents';
-export type SettingsPage = 'ai' | 'work' | 'repo' | 'news' | 'money' | 'space' | 'look' | 'about';
+export type SettingsPage = 'ai' | 'work' | 'repo' | 'team' | 'news' | 'money' | 'space' | 'look' | 'about';
 /** A newer version, and what its download page says about it. */
 export type Update = { version: string; url: string; notes: string; size: number };
-type Log = { entries: Entry[]; asks: Ask[]; plan: { text: string; status: string }[]; running: { call: string; name: string; args: any } | null; text: string; /** Its commands run without a question. */ trust: boolean };
+type Log = { entries: Entry[]; asks: Ask[]; plan: { text: string; status: string }[]; running: { call: string; name: string; args: any } | null; text: string; /** Its commands run without a question. */ trust: boolean; /** Also when they contact a website. */ sites: boolean };
 
 class App {
   booted = $state(false);
@@ -27,8 +27,19 @@ class App {
   sel = $state<{ pulls: number; issues: number; agents: string }>({ pulls: 0, issues: 0, agents: '' });
   marked = $state<number[]>([]);
 
-  /** The newest review of each pull request and the newest triage of each issue, by number. */
-  reviews = $state<Record<number, Review>>({});
+  /** All reviews of each pull request, own ones and those of teammates. */
+  all = $state<Record<number, Review[]>>({});
+  /** The one that counts: a running one, then one of the newest version, the user's own before others, then the newest. */
+  reviews = $derived.by<Record<number, Review>>(() => {
+    const heads = new Map((this.pulls?.items ?? []).map((p) => [p.number, p.head])), out: Record<number, Review> = {};
+    if (this.page) heads.set(this.page.pull.number, this.page.pull.head);
+    for (const [n, list] of Object.entries(this.all)) {
+      const head = heads.get(+n), worth = (r: Review) => (r.state === 'running' ? 4 : 0) + (r.state === 'done' && head && r.head === head ? (r.by ? 2 : 3) : 0);
+      if (list.length) out[+n] = list.reduce((a, b) => (worth(b) > worth(a) || (worth(b) === worth(a) && b.started > a.started) ? b : a));
+    }
+    return out;
+  });
+  /** The newest triage of each issue, by number. */
   triages = $state<Record<number, Triage>>({});
   /** Reviews of what agents wrote, by the id of the work. */
   checks = $state<Record<string, Review>>({});
@@ -54,6 +65,16 @@ class App {
   /** Everything that needs the user, from all repositories, and which of it is open. */
   inbox = $state<Need[]>([]);
   need = $state<Need | null>(null);
+  /** What waits for a reviewer, what the teams do, and which pull requests get in each other's way. */
+  queue = $state<Queue>({ items: [], paused: '' });
+  teams = $state<Team[]>([]);
+  overlaps = $state<Record<number, Clash[]>>({});
+  /** The chosen stage of each list. Everybody has a place where they usually start. */
+  stage = $state<Record<View, string>>((() => { const first = { inbox: 'all', pulls: 'review', issues: 'new', agents: 'turn' }; try { return { ...first, ...JSON.parse(localStorage.getItem('stage') ?? '{}') }; } catch { return first; } })());
+  /** Something that was opened from elsewhere. The list goes to the stage where it is. */
+  reveal = $state<number | string>(0);
+  /** Passes on what is open to a teammate. */
+  handing = $state<{ kind: 'pull' | 'issue'; number: number; title: string } | null>(null);
   looked = $state({ at: 0, trouble: '' });
   looking = $state(false);
   /** What a search on GitHub found. It stands in for the list until it is closed. */
@@ -107,6 +128,8 @@ class App {
       this.repos = b.book.repos;
       this.works = b.works;
       this.drafts = b.drafts;
+      this.queue = b.queue;
+      this.teams = b.teams;
       this.take(b.settings);
       this.name = b.book.open || b.book.repos[0]?.name || '';
     }
@@ -153,8 +176,12 @@ class App {
     if (n.type === 'review') {
       const r: Review = n.review;
       if (r.work) this.checks[r.work] = r;
-      else if (r.repo === this.name && (!this.reviews[r.number] || this.reviews[r.number].started <= r.started)) this.reviews[r.number] = r;
-    } else if (n.type === 'triage') {
+      else if (r.repo === this.name) this.put(r);
+    } else if (n.type === 'review_gone') { if (n.repo === this.name) this.all[n.number] = (this.all[n.number] ?? []).filter((r) => r.id !== n.id); }
+    else if (n.type === 'queue') this.queue = n.queue;
+    else if (n.type === 'teams') { this.teams = n.teams; if (!this.team) for (const [k, l] of Object.entries(this.all)) if (l.some((r) => r.by)) this.all[+k] = l.filter((r) => !r.by); this.sort(); }
+    else if (n.type === 'reused') this.say(`${n.by} has reviewed #${n.number} already, so that review is used and yours wasn't started.`);
+    else if (n.type === 'triage') {
       if (n.triage.repo === this.name) this.triages[n.triage.number] = n.triage;
     } else if (n.type === 'work') {
       const i = this.works.findIndex((w) => w.id === n.work.id);
@@ -170,6 +197,20 @@ class App {
     else if (n.type === 'looked') this.catchUp(n);
     if (n.type === 'work' || n.type === 'work_gone' || (n.type === 'review' && n.review.state !== 'running') || (n.type === 'agent' && ['ask', 'answered'].includes(n.event.kind))) this.sort();
   }
+  /** Keeps a review. A finished own one takes the place of the own ones before it. */
+  private put(r: Review) { this.all[r.number] = [...(this.all[r.number] ?? []).filter((x) => x.id !== r.id && !(r.state === 'done' && !r.by && !x.by)), r]; }
+  private async overlap() { const repo = this.name, o = await invoke<Record<number, Clash[]>>('overlaps', { repo }).catch(() => null); if (o && repo === this.name) this.overlaps = o; }
+  /** The team that shares this repository. */
+  team = $derived(this.teams.find((t) => t.repos.some((r) => r.toLowerCase() === this.name.toLowerCase())));
+  /** What teammates are doing with something in the open repository. */
+  mates(kind: Busy['kind'], number: number): { name: string; b: Busy }[] { return (this.team?.people ?? []).flatMap((p) => p.busy.filter((b) => b.kind === kind && b.number === number && b.repo.toLowerCase() === this.name.toLowerCase()).map((b) => ({ name: p.name, b }))); }
+  /** The teammate whose AI is reading this version right now. */
+  reader(p: Pull) { return this.mates('review', p.number).find((m) => m.b.stage === 'run' && (!m.b.head || m.b.head === p.head))?.name ?? ''; }
+  waits(kind: 'pull' | 'issue', number: number) { return this.queue.items.findIndex((i) => i.kind === kind && i.number === number && i.repo === this.name); }
+  /** Somebody handed this to the user. */
+  handed(kind: 'pull' | 'issue', number: number) { return this.teams.flatMap((t) => t.notes.filter((n) => n.kind === kind && n.number === number && n.repo.toLowerCase() === this.name.toLowerCase() && n.to.toLowerCase() === t.me.toLowerCase()))[0]; }
+  /** The user handed this to a teammate, who isn't done with it. */
+  given(kind: 'pull' | 'issue', number: number) { return this.teams.flatMap((t) => t.notes.filter((n) => n.kind === kind && n.number === number && n.repo.toLowerCase() === this.name.toLowerCase() && n.from.toLowerCase() === t.me.toLowerCase() && n.to.toLowerCase() !== t.me.toLowerCase()))[0]; }
   private sorting: ReturnType<typeof setTimeout> | undefined;
   /** Asks for the inbox again, once for everything that happens at the same moment. */
   sort() { clearTimeout(this.sorting); this.sorting = setTimeout(async () => { this.inbox = await invoke<Need[]>('inbox').catch(() => this.inbox); }, 250); }
@@ -180,6 +221,7 @@ class App {
     this.looked = { at: n.at, trouble: n.trouble };
     this.looking = false;
     this.sort();
+    this.overlap();
     if (!n.changed.includes(this.name) || !this.pulls || !this.issues) return;
     for (const kind of ['pulls', 'issues'] as const) if (this.shown[kind] === 'open' && !this.loading[kind]) this.load(kind, false, true);
     if (document.querySelector('[role=dialog]')) return;
@@ -190,10 +232,11 @@ class App {
   async follow(to: { repo?: string; number?: number; work?: string; session?: string; kind?: string }) {
     if (!to.repo && !to.work && !to.session) { if (this.update) this.sheet = 'update'; return; }
     const w = this.works.find((w) => w.id === to.work || (to.session && w.session === to.session));
-    if (w) { this.sel.agents = w.id; this.go('agents'); return; }
+    if (w) { this.sel.agents = this.reveal = w.id; this.go('agents'); return; }
     if (!to.repo || !to.number) return;
     await this.use(to.repo);
     this.go(to.kind === 'issue' ? 'issues' : 'pulls');
+    this.reveal = to.number;
     if (to.kind === 'issue') this.openIssue(to.number); else this.openPull(to.number);
   }
   /** Opens a row of the inbox next to it. */
@@ -209,7 +252,7 @@ class App {
     let l = this.logs[e.session];
     if (!l) {
       if (e.kind !== 'ask') return;
-      l = this.logs[e.session] = { entries: [], asks: [], plan: [], running: null, text: '', trust: false };
+      l = this.logs[e.session] = { entries: [], asks: [], plan: [], running: null, text: '', trust: false, sites: true };
     }
     if (e.kind === 'entry') {
       l.text = '';
@@ -219,7 +262,7 @@ class App {
     else if (e.kind === 'clear') l.text = '';
     else if (e.kind === 'running') l.running = e;
     else if (e.kind === 'plan') l.plan = e.steps;
-    else if (e.kind === 'meta') l.trust = !!e.meta.trust;
+    else if (e.kind === 'meta') { l.trust = !!e.meta.trust; l.sites = !e.meta.secrets || !!e.meta.any_site; }
     else if (e.kind === 'ask') l.asks = [...l.asks.filter((a) => a.id !== e.ask.id), e.ask];
     else if (e.kind === 'answered') l.asks = l.asks.filter((a) => a.id !== e.ask);
     else if (e.kind === 'ended') { l.running = null; l.text = ''; }
@@ -229,7 +272,7 @@ class App {
     const r = await this.do<{ log: any; review: Review | null }>('work_log', { id }), w = this.works.find((w) => w.id === id);
     if (!r || !w) return;
     if (r.review) this.checks[id] = r.review;
-    if (r.log) this.logs[w.session] = { entries: r.log.entries, asks: r.log.asks, plan: r.log.meta.plan ?? [], running: null, text: '', trust: !!r.log.meta.trust };
+    if (r.log) this.logs[w.session] = { entries: r.log.entries, asks: r.log.asks, plan: r.log.meta.plan ?? [], running: null, text: '', trust: !!r.log.meta.trust, sites: !r.log.meta.secrets || !!r.log.meta.any_site };
   }
 
   // ---- lists
@@ -246,6 +289,14 @@ class App {
       // Pages that were loaded further down stay.
       if (quiet && old && old.items.length > 50) this[kind] = { ...old, total: p.total, items: [...items, ...(old.items as any[]).slice(50).filter((o) => !items.some((x) => x.number === o.number))] } as any;
       else this[kind] = { ...p, items } as any;
+      // The stages only tell the truth about lists that are whole.
+      for (let next = p.next; !more && state === 'open' && next && this[kind]!.items.length < 300;) {
+        const q = await invoke<Page<any>>(kind, { repo, state, after: next });
+        if (repo !== this.name || state !== this.shown[kind]) return;
+        const now = this[kind]!, fresh = new Map(q.items.map((x) => [x.number, x]));
+        next = q.next;
+        this[kind] = { ...now, next, items: [...(now.items as any[]).map((x) => fresh.get(x.number) ?? x), ...q.items.filter((x) => !now.items.some((o: any) => o.number === x.number))] } as any;
+      }
     } catch (e) {
       if (repo === this.name && !quiet) this.trouble[kind] = String(e);
     }
@@ -264,9 +315,10 @@ class App {
     invoke('look_now').catch(() => {});
     this.load('pulls');
     this.load('issues');
+    this.overlap();
     const o = await this.do<{ reviews: Review[]; triages: Triage[] }>('opinions', { repo });
     if (o && repo === this.name) {
-      for (const r of o.reviews) if (!r.work && (!this.reviews[r.number] || this.reviews[r.number].started < r.started)) this.reviews[r.number] = r;
+      for (const r of o.reviews) if (!r.work && !this.all[r.number]?.some((x) => x.id === r.id)) this.put(r);
       for (const t of o.triages) this.triages[t.number] = t;
     }
     if (this.sel.pulls) this.openPull(this.sel.pulls, true);
@@ -278,7 +330,8 @@ class App {
     if (name === this.name) return;
     this.name = name;
     this.pulls = this.issues = this.page = this.issue = this.files = this.found = null;
-    this.reviews = {};
+    this.all = {};
+    this.overlaps = {};
     this.triages = {};
     this.marked = [];
     this.sel = { pulls: 0, issues: 0, agents: this.sel.agents };
@@ -299,6 +352,14 @@ class App {
   /** Back from one thing to the list it came from. */
   leave() { if (this.view === 'inbox') this.need = null; else if (this.view === 'agents') this.sel.agents = ''; else this.sel[this.view] = 0; }
   go(view: View) { this.view = view; this.marked = []; this.found = null; }
+  /** Goes to a stage of a list. What is merged or closed isn't in one, but it is chosen in the same place. */
+  goto_stage(view: View, id: string) {
+    if (this.view !== view) this.go(view);
+    this.marked = [];
+    if (view === 'pulls' || view === 'issues') { const state = id === 'merged' || id === 'closed' ? id : 'open'; if (this.shown[view] !== state) this.show(view, state); if (state !== 'open') return; }
+    this.stage[view] = id;
+    try { localStorage.setItem('stage', JSON.stringify(this.stage)); } catch { /* It starts at the first one again. */ }
+  }
   show(kind: 'pulls' | 'issues', state: string) { this.shown[kind] = state; this[kind] = null; this.marked = []; this.found = null; this.load(kind); }
   mark(n: number) { this.marked = this.marked.includes(n) ? this.marked.filter((x) => x !== n) : [...this.marked, n]; }
 
@@ -347,12 +408,11 @@ class App {
   }
   since(from: string) { return this.do<{ since: Since; files: DiffFile[] }>('pull_since', { repo: this.name, number: this.page!.pull.number, base: this.page!.pull.base, from }); }
 
-  async review(numbers: number[], wish = '') {
+  async review(numbers: number[], wish: Wish = {}) {
     if (!this.settings?.ready) return void (this.sheet = 'settings');
     for (const number of numbers) {
       const title = this.pulls?.items.find((p) => p.number === number)?.title ?? this.page?.pull.title ?? '';
-      const r = await this.do<Review>('review', { repo: this.name, number, title, wish });
-      if (r && !this.reviews[number]?.id.includes(r.id)) this.reviews[number] = r;
+      if ((await this.do('review', { repo: this.name, number, title, wish })) === undefined) break;
     }
     this.marked = [];
   }

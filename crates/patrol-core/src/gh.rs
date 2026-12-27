@@ -115,6 +115,9 @@ pub struct Pull {
     pub conflicts: bool,
     /// "ok", "bad", "run" or empty.
     pub checks: String,
+    /// How many of the checks are done, and how many there are. Both 0 if GitHub didn't say.
+    pub checks_done: u64,
+    pub checks_all: u64,
     pub added: u64,
     pub removed: u64,
     pub files: u64,
@@ -138,6 +141,8 @@ pub struct Pull {
     /// Who wrote the newest comment, and when.
     pub last_by: String,
     pub last_at: String,
+    /// Issues it says it solves.
+    pub closes: Vec<u64>,
 }
 
 /// Somebody's decision about a pull request.
@@ -312,6 +317,26 @@ pub async fn rest(method: &str, path: &str, body: Option<Value>) -> anyhow::Resu
     Ok(serde_json::from_slice(&r.out).unwrap_or(Value::Null))
 }
 
+/// Asks only for what is new. None means that nothing has changed since the answer with this tag, and such a question doesn't count towards GitHub's limit.
+pub async fn tagged(path: &str, tag: &str) -> anyhow::Result<Option<(String, Value)>> {
+    let known = format!("If-None-Match: {tag}");
+    let mut args = vec!["api", "-i", path, "-H", "X-GitHub-Api-Version: 2022-11-28"];
+    if !tag.is_empty() {
+        args.extend(["-H", &known]);
+    }
+    let r = run(&gh_exe(), None, &args, None, QUICK).await?;
+    let text = String::from_utf8_lossy(&r.out).replace("\r\n", "\n");
+    let (head, body) = text.split_once("\n\n").unwrap_or(("", &text));
+    if head.lines().next().is_some_and(|l| l.contains(" 304")) {
+        return Ok(None);
+    }
+    if !r.ok {
+        bail!("{}", refusal(body.as_bytes(), &r.err));
+    }
+    let tag = head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("etag"))).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+    Ok(Some((tag, serde_json::from_str(body)?)))
+}
+
 /// The same for things that aren't JSON: diffs and files.
 pub async fn raw(path: &str, accept: &str) -> anyhow::Result<Vec<u8>> {
     let r = run(&gh_exe(), None, &["api", path, "-H", &format!("Accept: {accept}")], None, LONG).await?;
@@ -380,7 +405,7 @@ fn login(v: &Value) -> String {
     v["login"].as_str().unwrap_or("ghost").to_string()
 }
 
-const PULL: &str = "number title url state isDraft author{login avatarUrl(size:64)} authorAssociation viewerDidAuthor headRefName baseRefName headRefOid mergeable reviewDecision additions deletions changedFiles comments{totalCount} labels(first:12){nodes{name color}} createdAt updatedAt commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}} isCrossRepository viewerLatestReview{state submittedAt commit{oid}} viewerLatestReviewRequest{id} opinions:latestOpinionatedReviews(first:10,writersOnly:true){nodes{state submittedAt author{login} commit{oid}}} recent:commits(last:20){nodes{commit{oid committedDate}}} newest:comments(last:1){nodes{author{login} createdAt}}";
+const PULL: &str = "number title url state isDraft author{login avatarUrl(size:64)} authorAssociation viewerDidAuthor headRefName baseRefName headRefOid mergeable reviewDecision additions deletions changedFiles comments{totalCount} labels(first:12){nodes{name color}} createdAt updatedAt commits(last:1){totalCount nodes{commit{statusCheckRollup{state contexts(first:1){checkRunCount checkRunCountsByState{state count} statusContextCount statusContextCountsByState{state count}}}}}} solves:closingIssuesReferences(first:5){nodes{number}} isCrossRepository viewerLatestReview{state submittedAt commit{oid}} viewerLatestReviewRequest{id} opinions:latestOpinionatedReviews(first:10,writersOnly:true){nodes{state submittedAt author{login} commit{oid}}} recent:commits(last:20){nodes{commit{oid committedDate}}} newest:comments(last:1){nodes{author{login} createdAt}}";
 
 fn word(state: &Value) -> &'static str {
     match state.as_str() { Some("APPROVED") => "approved", Some("CHANGES_REQUESTED") => "changes", Some("COMMENTED") => "comment", _ => "" }
@@ -391,8 +416,16 @@ fn commit(v: &Value) -> Commit {
     Commit { sha: s(&c["oid"]), at: s(&c["committedDate"]), title: s(&c["messageHeadline"]), by: c["author"]["user"]["login"].as_str().or(c["author"]["name"].as_str()).unwrap_or("").into() }
 }
 
+/// How many checks have come to a result, and how many there are.
+fn count(v: &Value) -> (u64, u64) {
+    let going = |v: &Value| v.as_array().into_iter().flatten().filter(|c| matches!(c["state"].as_str(), Some("IN_PROGRESS" | "QUEUED" | "PENDING" | "WAITING" | "REQUESTED" | "EXPECTED"))).map(|c| n(&c["count"])).sum::<u64>();
+    let all = n(&v["checkRunCount"]) + n(&v["statusContextCount"]);
+    (all.saturating_sub(going(&v["checkRunCountsByState"]) + going(&v["statusContextCountsByState"])), all)
+}
+
 fn pull(v: &Value) -> Pull {
-    let rollup = v["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str();
+    let up = &v["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
+    let (rollup, (checks_done, checks_all)) = (up["state"].as_str(), count(&up["contexts"]));
     let opinions: Vec<Word> = list(&v["opinions"]).iter().map(|r| Word { by: login(&r["author"]), what: word(&r["state"]).into(), at: s(&r["submittedAt"]), head: s(&r["commit"]["oid"]) }).filter(|w| matches!(w.what.as_str(), "approved" | "changes")).collect();
     let newest = list(&v["newest"]).first();
     Pull {
@@ -412,6 +445,8 @@ fn pull(v: &Value) -> Pull {
         decision: match v["reviewDecision"].as_str() { Some("APPROVED") => "approved", Some("CHANGES_REQUESTED") => "changes", Some("REVIEW_REQUIRED") => "waiting", _ if opinions.iter().any(|w| w.what == "changes") => "changes", _ if !opinions.is_empty() => "approved", _ => "" }.into(),
         conflicts: v["mergeable"] == "CONFLICTING",
         checks: match rollup { Some("SUCCESS") => "ok", Some("FAILURE" | "ERROR") => "bad", Some("PENDING" | "EXPECTED") => "run", _ => "" }.into(),
+        checks_done,
+        checks_all,
         added: n(&v["additions"]),
         removed: n(&v["deletions"]),
         files: n(&v["changedFiles"]),
@@ -428,6 +463,7 @@ fn pull(v: &Value) -> Pull {
         recent: list(&v["recent"]).iter().map(commit).collect(),
         last_by: newest.map(|c| login(&c["author"])).unwrap_or_default(),
         last_at: newest.map(|c| s(&c["createdAt"])).unwrap_or_default(),
+        closes: list(&v["solves"]).iter().map(|i| n(&i["number"])).collect(),
     }
 }
 
@@ -481,14 +517,42 @@ pub struct Now {
     pub permission: String,
     pub pulls: Vec<Pull>,
     pub issues: Vec<Issue>,
+    /// All open pull requests are in the list, and not only the newest.
+    pub whole: bool,
 }
+
+/// So many open pull requests are followed. Beyond that only the newest are.
+const MOST: usize = 200;
 
 /// The newest open pull requests and issues of several repositories in one question. Those this account can't see any more are left out.
 pub async fn overview(all: &[Slug]) -> anyhow::Result<Vec<Now>> {
     // The names are checked, so they can stand in the text.
-    let parts: Vec<String> = all.iter().enumerate().map(|(i, r)| format!("r{i}:repository(owner:\"{}\",name:\"{}\"){{nameWithOwner viewerPermission pullRequests(first:50,states:[OPEN],orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{{PULL}}}}} issues(first:50,states:[OPEN],orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{{ISSUE}}}}}}}", r.owner, r.name)).collect();
+    let parts: Vec<String> = all.iter().enumerate().map(|(i, r)| format!("r{i}:repository(owner:\"{}\",name:\"{}\"){{nameWithOwner viewerPermission pullRequests(first:50,states:[OPEN],orderBy:{{field:UPDATED_AT,direction:DESC}}){{pageInfo{{hasNextPage endCursor}} nodes{{{PULL}}}}} issues(first:50,states:[OPEN],orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{{ISSUE}}}}}}}", r.owner, r.name)).collect();
     let d = graphql(&format!("query{{{}}}", parts.join(" ")), json!({})).await?;
-    Ok((0..all.len()).map(|i| &d[format!("r{i}")]).filter(|r| r.is_object()).map(|r| Now { name: s(&r["nameWithOwner"]), permission: s(&r["viewerPermission"]), pulls: list(&r["pullRequests"]).iter().map(pull).collect(), issues: list(&r["issues"]).iter().map(issue).collect() }).collect())
+    let mut out = vec![];
+    for (i, slug) in all.iter().enumerate() {
+        let r = &d[format!("r{i}")];
+        if !r.is_object() {
+            continue;
+        }
+        let first = page(&r["pullRequests"], pull);
+        let (mut pulls, mut next) = (first.items, first.next);
+        while let Some(after) = next.take().filter(|_| pulls.len() < MOST) {
+            let more = self::pulls(slug, "open", Some(&after)).await?;
+            // One that was changed meanwhile has moved to the front and comes twice.
+            pulls.extend(more.items.into_iter().filter(|p| !pulls.iter().any(|o| o.number == p.number)).collect::<Vec<_>>());
+            next = more.next;
+        }
+        out.push(Now { name: s(&r["nameWithOwner"]), permission: s(&r["viewerPermission"]), whole: next.is_none() && pulls.len() < MOST, pulls, issues: list(&r["issues"]).iter().map(issue).collect() });
+    }
+    Ok(out)
+}
+
+/// Which files some pull requests change, a hundred of each at most. Asked for once for every version.
+pub async fn touched(slug: &Slug, numbers: &[u64]) -> anyhow::Result<Vec<(u64, Vec<String>)>> {
+    let parts: Vec<String> = numbers.iter().map(|n| format!("p{n}:pullRequest(number:{n}){{files(first:100){{nodes{{path}}}}}}")).collect();
+    let d = graphql(&format!("query($o:String!,$n:String!){{repository(owner:$o,name:$n){{{}}}}}", parts.join(" ")), json!({"o": slug.owner, "n": slug.name})).await?;
+    Ok(numbers.iter().map(|n| (*n, list(&d["repository"][format!("p{n}")]["files"]).iter().map(|f| s(&f["path"])).collect())).collect())
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -634,8 +698,9 @@ mod tests {
     #[test]
     fn reads_a_pull_request() {
         let p = pull(&json!({"number": 7, "state": "OPEN", "author": null, "authorAssociation": "FIRST_TIME_CONTRIBUTOR", "mergeable": "CONFLICTING", "reviewDecision": "CHANGES_REQUESTED",
-            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}, "labels": {"nodes": [{"name": "bug", "color": "ff0000"}]}}));
+            "solves": {"nodes": [{"number": 3}]}, "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE", "contexts": {"checkRunCount": 4, "checkRunCountsByState": [{"state": "IN_PROGRESS", "count": 1}, {"state": "SUCCESS", "count": 3}], "statusContextCount": 1, "statusContextCountsByState": [{"state": "PENDING", "count": 1}]}}}}]}, "labels": {"nodes": [{"name": "bug", "color": "ff0000"}]}}));
         assert_eq!((p.number, p.author.as_str(), p.state.as_str(), p.decision.as_str(), p.checks.as_str()), (7, "ghost", "open", "changes", "bad"));
+        assert_eq!((p.checks_done, p.checks_all, p.closes.as_slice()), (3, 5, &[3u64][..]));
         assert!(p.newcomer && p.conflicts && !p.mine && p.labels[0].name == "bug");
         // Nobody protects the branch, so GitHub decides nothing. The word of a maintainer still counts, and so does what was pushed after it.
         let c = |sha: &str| json!({"commit": {"oid": sha}});

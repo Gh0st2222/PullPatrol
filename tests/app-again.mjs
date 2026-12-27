@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from 'node:fs';
 export const options = { watch: 2, choices: { self_review: false }, settings: { allowed_commands: { 'ann/tide-clock': ['npm run build'] } }, limit: 170 };
 export default async (t) => {
   const copies = () => existsSync(`${t.home}/work`) ? readdirSync(`${t.home}/work`).length : 0;
-  await t.sees('Show the time until high water'); await t.key('2'); await t.sees('Clock shows 24:00'); await t.click('Clock shows 24:00', '.item .open'); await t.sees('What marlow says');
+  await t.sees('Show the time until high water'); await t.all(); await t.key('2'); await t.sees('Clock shows 24:00'); await t.click('Clock shows 24:00', '.item .open'); await t.sees('What marlow says');
   await t.key('f'); await t.until("document.querySelector('.sheet')"); await t.shot('80-claim'); await t.click('Start', '.sheet .btn.main'); await t.sees('Open pull request', 60000); await t.sees('What really ran');
   t.check('the result is announced', t.notices().some((x) => x.title === "An agent's work is ready"), JSON.stringify(t.notices()));
   // Remarks on lines go back to the agent.
@@ -15,7 +15,7 @@ export default async (t) => {
   // The world answers.
   t.edit((w) => { const p = w.pulls.find((p) => p.number === 40); p.reviewDecision = 'CHANGES_REQUESTED'; p.commits.nodes[0].commit.statusCheckRollup = { state: 'FAILURE' }; const c = p.last.nodes[0].commit.statusCheckRollup.contexts.nodes[0]; c.conclusion = 'FAILURE';
     p.reviews.nodes.push({ author: { login: 'marlow' }, authorAssociation: 'COLLABORATOR', state: 'CHANGES_REQUESTED', body: 'Which issue was this?', bodyHTML: '<p>Which issue was this?</p>', createdAt: new Date(Date.now() + 1000).toISOString(), url: 'https://github.com/ann/tide-clock/pull/40#r1', comments: { nodes: [] } }); });
-  await t.sees('changes are asked for'); await t.key('i'); await t.sees('Your pull requests'); await t.shot('83-inbox'); await t.click('Show midnight as 00:00', '.need .open'); await t.click('Continue', 'footer .btn'); await t.sees('Repair the failed checks'); await t.sees('Which issue was this?'); await t.shot('84-continue');
+  await t.sees('changes are asked for'); await t.key('i'); await t.sees('Fix your pull requests'); await t.shot('83-inbox'); await t.click('Show midnight as 00:00', '.need .open'); await t.click('Continue', 'footer .btn'); await t.sees('Repair the failed checks'); await t.sees('Which issue was this?'); await t.shot('84-continue');
   t.check('a comment by the project is chosen', await t.js("document.querySelector('.picks input').checked")); await t.click('Start', '.sheet .btn.main');
   await t.sees('Push to #40', 60000); t.check('the log of the check reaches the agent', await t.told('changelog has a line')); await t.shot('85-answer');
   await t.click('Changes', '.tabs button'); await t.click('Not on GitHub yet'); await t.until("document.querySelectorAll('.files article').length === 1"); t.check('shows only the new part', true); await t.shot('86-new-part');

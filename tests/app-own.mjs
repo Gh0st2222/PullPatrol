@@ -2,7 +2,7 @@
 import { fits } from './fit.mjs';
 export const options = { world: (edit) => edit((w) => { w.pulls.find((p) => p.number === 12).viewerDidAuthor = true; }) };
 export default async (t) => {
-  await t.sees('Show the time until'); t.check('the window may write to the clipboard', await t.js("isSecureContext && navigator.permissions.query({ name: 'clipboard-write' }).then((x) => x.state === 'granted')"));
+  await t.sees('Speed up the build'); await t.all(); t.check('the window may write to the clipboard', await t.js("isSecureContext && navigator.permissions.query({ name: 'clipboard-write' }).then((x) => x.state === 'granted')"));
   // The clipboard of whoever runs the tests stays as it is.
   await t.js("window.C = null; navigator.clipboard.writeText = (x) => { window.C = x; return Promise.resolve(); }; 1");
   const off = () => t.js("[...document.querySelectorAll('footer .btn')].find((b) => b.innerText === 'Copy the problems')?.disabled");

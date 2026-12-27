@@ -6,15 +6,18 @@ use patrol_core::gh::{self, Account, Found, Issue, IssuePage, Page, Pull, PullPa
 use patrol_core::ghost_core::engine::Answer;
 use patrol_core::ghost_core::services::Service;
 use patrol_core::patrol::{Claim, Fresh, GoOn, Reply};
-use patrol_core::review::Review;
+use patrol_core::queue::{Queue, Wish};
 use patrol_core::storage::Use;
 use patrol_core::store::{Choices, Own};
 use patrol_core::talk::Talk;
+use patrol_core::team::{self, Team};
+use patrol_core::overlap::Clash;
 use patrol_core::update::Update;
 use patrol_core::watch::Need;
 use patrol_core::work::Work;
 use patrol_core::{media, post, spend, Patrol};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
@@ -31,7 +34,7 @@ fn slug(s: &str) -> Res<Slug> {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, ready, quit, running, update_check, update_get, update_run, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
-        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
+        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
     ]
 }
 
@@ -49,7 +52,7 @@ async fn boot(app: State<'_, App>) -> Res<Value> {
         Some(user) => Account { git: true, gh: true, user: Some(user), trouble: None },
         None => gh::account().await,
     };
-    Ok(json!({"account": account, "guess": known.is_some(), "update": p.update(), "fast": cfg!(target_feature = "avx2"), "book": p.book(), "settings": settings(p), "works": p.works(), "drafts": p.drafts(), "version": env!("CARGO_PKG_VERSION"), "home": patrol_core::ghost_core::util::home()}))
+    Ok(json!({"account": account, "guess": known.is_some(), "update": p.update(), "fast": cfg!(target_feature = "avx2"), "book": p.book(), "settings": settings(p), "works": p.works(), "drafts": p.drafts(), "queue": p.queue(), "teams": p.teams(), "version": env!("CARGO_PKG_VERSION"), "home": patrol_core::ghost_core::util::home()}))
 }
 
 /// The window stays hidden until the interface has drawn itself, so it never flashes white.
@@ -179,13 +182,83 @@ async fn issue(repo: String, number: u64) -> Res<IssuePage> {
 // ---- opinions and answers
 
 #[tauri::command]
-async fn review(app: State<'_, App>, repo: String, number: u64, title: String, wish: String) -> Res<Review> {
-    app.patrol.start_review(&slug(&repo)?, number, &title, &wish).map_err(e)
+async fn review(app: State<'_, App>, repo: String, number: u64, title: String, wish: Wish) -> Res<()> {
+    app.patrol.want_review(&slug(&repo)?, number, &title, wish).map_err(e)
 }
 #[tauri::command]
 async fn triage(app: State<'_, App>, repo: String, numbers: Vec<u64>) -> Res<()> {
-    numbers.iter().try_for_each(|n| app.patrol.start_triage(&slug(&repo)?, *n).map_err(e))
+    numbers.iter().try_for_each(|n| app.patrol.want_triage(&slug(&repo)?, *n, false).map_err(e))
 }
+#[tauri::command]
+async fn queue_move(app: State<'_, App>, id: String, by: i64) -> Res<Queue> {
+    app.patrol.queue_shift(&id, by);
+    Ok(app.patrol.queue())
+}
+#[tauri::command]
+async fn queue_drop(app: State<'_, App>, id: String) -> Res<()> {
+    app.patrol.queue_drop(&id);
+    Ok(())
+}
+#[tauri::command]
+async fn queue_now(app: State<'_, App>, id: String) -> Res<()> {
+    app.patrol.queue_now(&id);
+    Ok(())
+}
+#[tauri::command]
+async fn queue_pause(app: State<'_, App>, on: bool) -> Res<()> {
+    app.patrol.queue_pause(on);
+    Ok(())
+}
+/// Pull requests that get in each other's way.
+#[tauri::command]
+async fn overlaps(app: State<'_, App>, repo: String) -> Res<BTreeMap<u64, Vec<Clash>>> {
+    Ok(app.patrol.overlaps(&repo))
+}
+
+// ---- the team
+
+#[tauri::command]
+async fn teams(app: State<'_, App>) -> Res<Vec<Team>> {
+    app.patrol.gather_soon();
+    Ok(app.patrol.teams())
+}
+#[tauri::command]
+async fn team_doors() -> Res<team::Doors> {
+    team::doors().await.map_err(e)
+}
+#[tauri::command]
+async fn team_make(app: State<'_, App>, name: String, repos: Vec<String>) -> Res<String> {
+    app.patrol.make_team(&name, repos).await.map_err(e)
+}
+#[tauri::command]
+async fn team_join(app: State<'_, App>, room: String, invite: u64, repos: Vec<String>) -> Res<String> {
+    app.patrol.join_team(&room, invite, repos).await.map_err(e)
+}
+#[tauri::command]
+async fn team_repos(app: State<'_, App>, room: String, repos: Vec<String>) -> Res<()> {
+    app.patrol.share_repos(&room, repos).map_err(e)
+}
+#[tauri::command]
+async fn team_leave(app: State<'_, App>, room: String) -> Res<()> {
+    app.patrol.leave_team(&room).await.map_err(e)
+}
+#[tauri::command]
+async fn team_members(app: State<'_, App>, room: String) -> Res<team::Members> {
+    app.patrol.team_members(&room).await.map_err(e)
+}
+#[tauri::command]
+async fn team_invite(room: String, who: String) -> Res<()> {
+    team::invite(&room, &who).await.map_err(e)
+}
+#[tauri::command]
+async fn hand_over(app: State<'_, App>, repo: String, number: u64, kind: String, title: String, to: String, text: String) -> Res<()> {
+    app.patrol.hand_over(&repo, number, &kind, &title, &to, &text).await.map_err(e)
+}
+#[tauri::command]
+async fn put_down(app: State<'_, App>, id: String) -> Res<()> {
+    app.patrol.put_down(&id).await.map_err(e)
+}
+
 #[tauri::command]
 async fn stop(app: State<'_, App>, id: String) -> Res<()> {
     app.patrol.stop(&id);
@@ -324,6 +397,10 @@ async fn clean(app: State<'_, App>) -> Res<u64> {
 #[tauri::command]
 async fn spending() -> Res<spend::Sum> {
     Ok(spend::overview())
+}
+#[tauri::command]
+async fn savings() -> Res<spend::Savings> {
+    Ok(spend::savings())
 }
 /// Theme, text size, the model for everything, and how much it thinks. Only what is given changes.
 #[tauri::command]

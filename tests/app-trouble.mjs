@@ -4,7 +4,7 @@ export const options = { world: (edit) => edit((w) => {
   w.pulls.find((p) => p.number === 15).title = '<img src=x onerror=window.hacked=1> Fix';
 }) };
 export default async (t) => {
-  await t.sees('Show the time until');
+  await t.sees('Show the time until'); await t.all();
   await t.click('onerror=window.hacked', '.item .open'); await t.sees('Hello'); await t.sleep(400); await t.click('click', '.md a').catch(() => {}); await t.sleep(200);
   t.check('text from strangers runs nothing', !(await t.js('window.hacked')));
   t.check('and loads nothing from elsewhere', !(await t.js("!!document.querySelector('.md form, .md iframe, .md style, .md script') || [...document.querySelectorAll('.md img')].some(i => i.src && !i.src.startsWith('http://pp.localhost/'))")));

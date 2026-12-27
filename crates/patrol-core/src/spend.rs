@@ -5,7 +5,7 @@
 use chrono::{Datelike, Local, NaiveDate};
 use ghost_core::config::write_atomic;
 use ghost_core::util::home;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -82,6 +82,67 @@ pub fn overview() -> Sum {
     sum(&load(), Local::now().date_naive())
 }
 
+// ---- what didn't have to be paid
+
+/// A review that wasn't needed, or a second look that was shorter than the first.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Saved {
+    /// The day, as 2026-12-27.
+    pub day: String,
+    /// The pull request and its version. Each one is counted once.
+    pub what: String,
+    /// "team": a teammate's review was used. "same": nothing had changed. "again": only what was new was read.
+    pub how: String,
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+/// This month's savings: how many reviews of teammates were used, how many had nothing new, how many second looks, and what they come to.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Savings {
+    pub team: usize,
+    pub same: usize,
+    pub again: usize,
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+fn list() -> PathBuf {
+    home().join("saved.json")
+}
+fn saved() -> Vec<Saved> {
+    std::fs::read(list()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save(how: &str, what: &str, tokens: u64, cost: f64) {
+    let _hold = GATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = saved();
+    if all.iter().any(|s| s.what == what) {
+        return;
+    }
+    let today = Local::now().date_naive();
+    let old = (today - chrono::Duration::days(400)).to_string();
+    all.retain(|s| s.day > old);
+    all.push(Saved { day: today.to_string(), what: what.into(), how: how.into(), tokens, cost: if cost.is_finite() { cost.max(0.0) } else { 0.0 } });
+    if let Ok(v) = serde_json::to_vec(&all) {
+        let _ = std::fs::create_dir_all(home()).and_then(|_| write_atomic(&list(), &v).map_err(std::io::Error::other));
+    }
+}
+
+fn count(all: &[Saved], month: &str) -> Savings {
+    let mut s = Savings::default();
+    for x in all.iter().filter(|x| x.day.starts_with(month)) {
+        match x.how.as_str() { "team" => s.team += 1, "same" => s.same += 1, _ => s.again += 1 }
+        s.tokens += x.tokens;
+        s.cost += x.cost;
+    }
+    s
+}
+pub fn savings() -> Savings {
+    count(&saved(), &Local::now().date_naive().format("%Y-%m").to_string())
+}
+
 /// Whether something new may start. `limit` is in dollars for a calendar month, 0 for none.
 pub fn check(limit: f64) -> anyhow::Result<()> {
     anyhow::ensure!(limit <= 0.0 || overview().month < limit, "Your limit of ${limit:.2} for this month is reached, so no AI work starts. You can change it in Settings under Costs.");
@@ -91,6 +152,13 @@ pub fn check(limit: f64) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn savings_are_counted_by_month() {
+        let s = |day: &str, how: &str| Saved { day: day.into(), how: how.into(), tokens: 100, cost: 0.5, ..Default::default() };
+        let c = count(&[s("2026-11-30", "team"), s("2026-12-01", "team"), s("2026-12-02", "same"), s("2026-12-02", "again")], "2026-12");
+        assert_eq!(c, Savings { team: 1, same: 1, again: 1, tokens: 300, cost: 1.5 });
+    }
 
     #[test]
     fn months_and_days_are_kept_apart() {

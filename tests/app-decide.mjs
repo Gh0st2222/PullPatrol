@@ -1,7 +1,7 @@
 // Several reviews at once, an attack, and every kind of decision.
 export default async (t) => {
-  await t.sees('Speed up the build');
-  await t.click('Select the 4 without AI review'); await t.sees('4 selected'); await t.click('Review', '.list footer .btn');
+  await t.sees('Speed up the build'); await t.all();
+  await t.click('Select the 3 without AI review'); await t.sees('3 selected'); t.check('a draft with failed checks is left out', !(await t.js("document.querySelector('.box[aria-label=\"Select 16\"]').ariaChecked === 'true'"))); await t.click('Select 16', '.box'); await t.sees('4 selected'); await t.click('Review', '.list footer .btn');
   await t.until("document.querySelectorAll('.rows .item .lamps svg.pass, .rows .item .lamps svg.fail, .rows .item .lamps svg.concerns').length === 12", 40000);
   await t.shot('20-all');
   await t.click('Speed up the build', '.item .open'); await t.sees('The AI would decline this'); await t.shot('21-attack');
@@ -19,6 +19,6 @@ export default async (t) => {
   await t.click('Draw the dial', '.item .open'); await t.sees('to bring'); await t.sees('Conflicts with main');
   t.check('own pull requests can only be commented or closed', await t.js("[...document.querySelectorAll('.detail > footer .btn')].filter(b => b.disabled).map(b => b.innerText.trim()).join()") === 'Approve,Copy the problems,Merge', await t.js("[...document.querySelectorAll('.detail > footer .btn')].filter(b => b.disabled).map(b => b.innerText.trim()).join()"));
   await t.key('c'); await t.type('I will finish this in January.'); await t.click('Send comment', '.sheet .btn'); await t.sees('Your comment is on GitHub');
-  await t.click('Merged', '.states button'); await t.until("document.querySelector('.rows .item')"); await t.shot('24-merged');
+  await t.click('Merged', '.stage'); await t.until("document.querySelector('.rows .item')"); await t.shot('24-merged');
   await t.restart(); await t.sees('Draw the dial'); await t.until("document.querySelectorAll('.rows .lamps svg.pass').length > 0"); t.check('lamps are still there after a restart', true);
 };

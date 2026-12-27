@@ -6,6 +6,7 @@
   import AgentView from './parts/AgentView.svelte';
   import Claim from './parts/Claim.svelte';
   import Icon from './parts/Icon.svelte';
+  import HandOver from './parts/HandOver.svelte';
   import Legend from './parts/Legend.svelte';
   import IssueView from './parts/IssueView.svelte';
   import List from './parts/List.svelte';
@@ -39,6 +40,7 @@
     if (own && own[1].toLowerCase() === app.name.toLowerCase()) {
       const kind = own[2] === 'pull' ? 'pulls' : 'issues';
       app.go(kind);
+      app.reveal = +own[3];
       return void (kind === 'pulls' ? app.openPull(+own[3]) : app.openIssue(+own[3]));
     }
     if (/^https?:/.test(to)) app.link(to);
@@ -78,6 +80,7 @@
 {#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{:else if app.sheet === 'update'}<Update />
 {:else if app.sheet === 'legend'}<Sheet label="What the signs mean" close={() => (app.sheet = null)} width={470}><h2 style="margin-bottom: 16px">What the signs mean</h2><Legend kind={shows === 'issues' || shows === 'agents' ? shows : 'pulls'} /><div class="acts" style="margin-top: 20px"><button class="btn" onclick={() => (app.sheet = null)}>Close</button></div></Sheet>{/if}
 <Pops seen={shows === 'agents' ? app.sel.agents : ''} />
+{#if app.handing}<HandOver />{/if}
 {#if app.gallery}<Viewer />{/if}
 {#if app.closing}
   <Sheet label="Close PullPatrol" close={() => (app.closing = 0)} width={440}>
@@ -93,7 +96,7 @@
   main { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / 14.6em minmax(21em, 27.4em) minmax(0, 1fr); }
   .to-list { display: none; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 14px; color: var(--soft); font-weight: 550; } .to-list:hover { color: var(--text); }
   .detail { min-width: 0; min-height: 0; background: var(--bg); border-left: 1px solid var(--line); border-top: 1px solid var(--line); display: flex; flex-direction: column; }
-  .toast { position: fixed; z-index: 80; left: 50%; top: calc(var(--bar) + 10px); transform: translateX(-50%); max-width: min(640px, 90vw); display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
+  .toast { position: fixed; z-index: 80; left: 50%; top: 8px; transform: translateX(-50%); max-width: min(560px, calc(100vw - 400px)); display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
   .toast.bad { border-color: var(--bad); color: var(--text); }
   @container shell (max-width: 77em) { main { grid-template-columns: 56px minmax(18.5em, 23em) minmax(0, 1fr); } }
   @container shell (max-width: 57em) { main { grid-template-columns: 56px minmax(0, 1fr); } main.chosen > :global(.list), main:not(.chosen) > .detail { display: none; } .to-list { display: flex; } }

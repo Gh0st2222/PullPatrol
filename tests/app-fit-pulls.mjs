@@ -2,7 +2,7 @@
 import { fits, full } from './fit.mjs';
 export const options = { world: full, limit: 280, settings: { theme: 'night' } };
 export default async (t) => {
-  await t.sees('Speed up the build'); await fits(t, 'the start');
+  await t.sees('Speed up the build'); await t.all(); await fits(t, 'the start');
   await t.click('Select 12', '.box'); await fits(t, 'a selection'); await t.click('Clear the selection');
   await t.click('Show the time until', '.item .open'); await t.sees('What the author says'); await fits(t, 'a pull request before the review');
   await t.key('r'); await t.sees('The AI would ask for changes', 30000); await fits(t, 'a reviewed pull request');
