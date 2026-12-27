@@ -439,6 +439,14 @@ pub mod tests {
         let m = sample(&repo).await;
         assert_eq!(m.copy(&copy, "patrol/7-x", "main").await.unwrap(), "patrol/7-x");
         assert!(copy.join("src/tide.js").is_file());
+        let mut w = crate::work::Work { dir: copy.to_string_lossy().into(), branch: "patrol/7-x".into(), ..Default::default() };
+        git(&copy, &["branch", "-m", "feature/7-x"]).await.unwrap();
+        w.follow_branch();
+        assert_eq!(w.branch, "feature/7-x");
+        git(&copy, &["branch", "-m", "patrol/7-x"]).await.unwrap();
+        w.pr_number = 1;
+        w.follow_branch();
+        assert_eq!(w.branch, "feature/7-x");
         assert_eq!(m.copy(&d.path().join("w/two"), "patrol/7-x", "main").await.unwrap(), "patrol/7-x-2");
         m.drop_copy(&copy, "patrol/7-x").await.unwrap();
         assert!(!copy.exists() && m.commit("refs/heads/patrol/7-x").await.is_err());

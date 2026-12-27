@@ -168,6 +168,8 @@ pub struct Meta {
     pub made: String,
     /// The model has seen something secret, so sites need the user's OK from then on.
     pub secrets: bool,
+    /// Its commands run without a question. What could erase a drive or show a secret still asks.
+    pub trust: bool,
     /// The state before a turn that hasn't ended yet. Left over after a crash.
     pub unfinished: Option<String>,
     /// Set when the session works in its own copy of the project. `project` is then the folder in the copy.

@@ -34,14 +34,14 @@ function audit() {
       clip = { l: Math.max(clip.l, q.left), t: Math.max(clip.t, q.top), r: Math.min(clip.r, q.right), b: Math.min(clip.b, q.bottom) };
     }
     // The buttons of a dialog stay in view, and the rest scrolls behind them.
-    const foot = e.closest('.acts') ? null : e.closest('.sheet')?.querySelector(':scope > .acts:last-child');
+    const foot = e.closest('.acts') ? null : e.closest('.sheet, .card')?.querySelector(':scope > .acts:last-child');
     if (foot) { const b = foot.getBoundingClientRect().top; if (r.bottom > b && clip.b > b) { can = true; clip.b = b; } }
     if (r.left < clip.l - 1 || r.right > clip.r + 1) { if (!e.closest('.code')) say('sticks out sideways', e, ` ${Math.round(Math.max(clip.l - r.left, r.right - clip.r))}`); }
     if (!can && (r.top < clip.t - 1 || r.bottom > clip.b + 1)) say('outside and not reachable', e);
     if (can && (r.top < clip.t || r.bottom > clip.b)) { e.scrollIntoView({ block: 'center', inline: 'nearest' }); r = e.getBoundingClientRect(); }
     if (r.width < 14 || r.height < 14) { if (!e.closest('.md') && !e.matches('input[type=checkbox], input[type=range], .link') && !e.querySelector('img')) say('too small to hit', e, ` ${Math.round(r.width)}x${Math.round(r.height)}`); }
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    if (at && at !== e && !e.contains(at) && !at.contains(e) && !e.disabled && !at.closest('.toast')) say('covered', e, ` by ${name(at)}`);
+    if (at && at !== e && !e.contains(at) && !at.contains(e) && !e.disabled && !at.closest('.toast, .pops, .newest')) say('covered', e, ` by ${name(at)}`);
     visible.push([e, clip]);
   }
   // Two things to click on that share the same place.
@@ -49,7 +49,7 @@ function audit() {
   // Nothing may push the whole window away: neither the page nor a part of it that isn't meant to scroll.
   for (const e of [document.documentElement, ...document.querySelectorAll('body, #app, .shell, main, .detail, .list')]) if (e.scrollTop || e.scrollLeft) { say('was pushed away', e, ` by ${e.scrollTop + e.scrollLeft}`); e.scrollTop = e.scrollLeft = 0; }
   for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < Math.min(rs.length, i + 40); j++) {
-    const [a, p] = rs[i], [b, q] = rs[j]; if (a.contains(b) || b.contains(a) || a.closest('.item') && a.closest('.item') === b.closest('.item') || a.closest('.code') || !a.closest('.group') !== !b.closest('.group') || a.closest('.toast') || b.closest('.toast')) continue;
+    const [a, p] = rs[i], [b, q] = rs[j]; if (a.contains(b) || b.contains(a) || a.closest('.item') && a.closest('.item') === b.closest('.item') || a.closest('.code') || !a.closest('.group') !== !b.closest('.group') || a.closest('.toast') || b.closest('.toast') || a.closest('.pops, .newest') || b.closest('.pops, .newest')) continue;
     if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 2 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 2) say('on top of each other', a, ` and ${name(b)}`);
   }
   return out;

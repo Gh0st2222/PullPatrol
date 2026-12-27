@@ -1,5 +1,21 @@
 # Changes
 
+## 0.3.1
+
+- What an agent asks for stands at the bottom of its page and stays in view, wherever you have scrolled to. On any other page a note tells you that an agent waits.
+- **Always allow for this agent** is offered for every command, so one answer is enough. What could erase a drive or show a secret to the AI still asks, and **Ask again** takes it back.
+- The page of an agent opens at its newest step and follows it. Scroll up to read in peace, and **Newest** brings you back. Answers under **Ask** do the same.
+- Comments and events are listed newest first, with the field for your own comment on top.
+- Pull requests say **Being checked**, **Checks fail** or **Checks pass**, in the lists, in the inbox, on their page and on agents that opened one. The Overview lists every single check. While checks run, PullPatrol looks every minute.
+- PullPatrol looks for its own updates every 5 minutes, also while it is open, and shows a note when there is one. You choose how often in the settings.
+- The explanation of signs and colours (`?`) covers agents too, and can be opened from the inbox and the agents.
+- Fixed: an agent's pull request couldn't be opened when the project's rules allow no new branch of that name. The branch now goes to your fork.
+- Fixed: when an agent's branch was renamed, PullPatrol still pushed it under the old name.
+- Fixed: a request for changes could fail with "Reload the pull request" right after the start, or after looking at many others.
+- Fixed: "Not on GitHub yet" could show all changes when you switched quickly.
+- Fixed: comments that came since the last push weren't ticked when you let an agent continue.
+- Fixed: when a pull request or an issue couldn't be opened, there was no way to try again.
+
 ## 0.3.0
 
 - Lists are split by whose turn it is: Your turn, Ready to merge, Not reviewed yet, Waiting for others, Drafts. Issues, agents and the inbox have parts too. Each part can be folded and stays that way.

@@ -24,6 +24,8 @@ pub struct Need {
     /// Something is wrong, and not only waiting.
     pub bad: bool,
     pub draft: bool,
+    /// How its checks stand: "ok", "bad", "run" or nothing.
+    pub checks: String,
     /// What the AI recommends about the newest version. Empty without a review of it.
     pub ai: Option<Choice>,
     pub who: String,
@@ -157,7 +159,7 @@ pub fn needs(now: &[Now], reviews: &[Review], works: &[Work], me: &str, asks: &[
             let review = reviews.iter().filter(|r| r.repo == n.name && r.number == p.number && r.work.is_empty()).max_by_key(|r| r.started);
             let Some((group, state, why, bad)) = pull(p, can_push, review) else { continue };
             let ai = review.filter(|r| r.state == State::Done && r.head == p.head).and_then(|r| r.verdict.as_ref()).map(|v| v.choice);
-            out.push(Need { group: group.into(), kind: if by.is_some() { "work" } else { "pull" }.into(), repo: n.name.clone(), number: p.number, work: by.map(|w| w.id.clone()).unwrap_or_default(), title: p.title.clone(), why, state: state.into(), bad, draft: p.draft, ai, who: p.author.clone(), avatar: p.avatar.clone(), at: ms(&p.updated) });
+            out.push(Need { group: group.into(), kind: if by.is_some() { "work" } else { "pull" }.into(), repo: n.name.clone(), number: p.number, work: by.map(|w| w.id.clone()).unwrap_or_default(), title: p.title.clone(), why, state: state.into(), bad, draft: p.draft, checks: p.checks.clone(), ai, who: p.author.clone(), avatar: p.avatar.clone(), at: ms(&p.updated) });
         }
         for i in &n.issues {
             // An agent or a pull request takes care of it already.

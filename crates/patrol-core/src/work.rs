@@ -6,7 +6,10 @@ use crate::triage::Triage;
 use ghost_core::history::Entry;
 use ghost_core::util::{clip, clip_middle, now_ms, parse_args};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// How the names of the app's own branches begin.
+pub const BRANCH: &str = "patrol/issue-";
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -87,6 +90,8 @@ pub struct Work {
     pub pushed: String,
     /// What needs the user on its pull request, in a few words.
     pub pr_news: String,
+    /// How its checks stand: "ok", "bad", "run" or nothing.
+    pub pr_checks: String,
     /// The title of the next commit, and the answer that goes with it.
     pub more_title: String,
     pub more: String,
@@ -111,7 +116,14 @@ impl Work {
         ghost_core::util::home().join("work").join(&self.id)
     }
     pub fn branch_name(&self) -> String {
-        format!("patrol/issue-{}{}", self.issue, slug(&self.title))
+        format!("{BRANCH}{}{}", self.issue, slug(&self.title))
+    }
+
+    /// The agent or the user may have given the branch another name, for example because the project has rules for that. An open pull request keeps its own.
+    pub fn follow_branch(&mut self) {
+        if let Some(b) = branch_in(Path::new(&self.dir)).filter(|b| self.pr_number == 0 && !self.dir.is_empty() && *b != self.base) {
+            self.branch = b;
+        }
     }
 
     /// Takes over what the session's log says: the last answer, and the commands with their real results.
@@ -144,6 +156,14 @@ impl Work {
         let closes = format!("Closes #{}", self.issue);
         self.pr_body = if body.contains(&format!("#{}", self.issue)) && ["closes", "fixes", "resolves"].iter().any(|w| body.to_lowercase().contains(&format!("{w} #{}", self.issue))) { body } else { format!("{body}\n\n{closes}") };
     }
+}
+
+/// The branch a copy is on. None if it is on none, or isn't there.
+fn branch_in(dir: &Path) -> Option<String> {
+    let at = dir.join(".git");
+    // In a copy that shares its history with others, this is a file that says where the rest is.
+    let git = if at.is_dir() { at } else { dir.join(std::fs::read_to_string(at).ok()?.trim().strip_prefix("gitdir: ")?) };
+    Some(std::fs::read_to_string(git.join("HEAD")).ok()?.trim().strip_prefix("ref: refs/heads/")?.to_string())
 }
 
 /// The part of a title that can be a branch name.

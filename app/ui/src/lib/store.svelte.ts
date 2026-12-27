@@ -6,7 +6,7 @@ export type View = 'inbox' | 'pulls' | 'issues' | 'agents';
 export type SettingsPage = 'ai' | 'work' | 'repo' | 'news' | 'money' | 'space' | 'look' | 'about';
 /** A newer version, and what its download page says about it. */
 export type Update = { version: string; url: string; notes: string; size: number };
-type Log = { entries: Entry[]; asks: Ask[]; plan: { text: string; status: string }[]; running: { call: string; name: string; args: any } | null; text: string };
+type Log = { entries: Entry[]; asks: Ask[]; plan: { text: string; status: string }[]; running: { call: string; name: string; args: any } | null; text: string; /** Its commands run without a question. */ trust: boolean };
 
 class App {
   booted = $state(false);
@@ -39,7 +39,8 @@ class App {
   files = $state<DiffFile[] | null>(null);
   wires = $state<Wire[]>([]);
   issue = $state<IssuePage | null>(null);
-  pageTrouble = $state('');
+  /** Why the chosen one couldn't be opened. */
+  pageTrouble = $state({ pulls: '', issues: '' });
   diffTrouble = $state('');
   /** A line the changes view should show. */
   goto = $state<{ path: string; line: number } | null>(null);
@@ -65,6 +66,8 @@ class App {
   /** Downloads that run, by repository. */
   fetching = $state<Record<string, string>>({});
   update = $state<Update | null>(null);
+  /** Which popups were put off: versions, and questions of agents. Until PullPatrol starts again. */
+  later = $state<string[]>([]);
   /** How much of it is here, from 0 to 1. */
   got = $state(0);
   /** Built for processors with AVX2. */
@@ -206,7 +209,7 @@ class App {
     let l = this.logs[e.session];
     if (!l) {
       if (e.kind !== 'ask') return;
-      l = this.logs[e.session] = { entries: [], asks: [], plan: [], running: null, text: '' };
+      l = this.logs[e.session] = { entries: [], asks: [], plan: [], running: null, text: '', trust: false };
     }
     if (e.kind === 'entry') {
       l.text = '';
@@ -216,6 +219,7 @@ class App {
     else if (e.kind === 'clear') l.text = '';
     else if (e.kind === 'running') l.running = e;
     else if (e.kind === 'plan') l.plan = e.steps;
+    else if (e.kind === 'meta') l.trust = !!e.meta.trust;
     else if (e.kind === 'ask') l.asks = [...l.asks.filter((a) => a.id !== e.ask.id), e.ask];
     else if (e.kind === 'answered') l.asks = l.asks.filter((a) => a.id !== e.ask);
     else if (e.kind === 'ended') { l.running = null; l.text = ''; }
@@ -225,7 +229,7 @@ class App {
     const r = await this.do<{ log: any; review: Review | null }>('work_log', { id }), w = this.works.find((w) => w.id === id);
     if (!r || !w) return;
     if (r.review) this.checks[id] = r.review;
-    if (r.log) this.logs[w.session] = { entries: r.log.entries, asks: r.log.asks, plan: r.log.meta.plan ?? [], running: null, text: '' };
+    if (r.log) this.logs[w.session] = { entries: r.log.entries, asks: r.log.asks, plan: r.log.meta.plan ?? [], running: null, text: '', trust: !!r.log.meta.trust };
   }
 
   // ---- lists
@@ -305,7 +309,7 @@ class App {
     this.sel.pulls = number;
     const repo = this.name, mine = () => repo === this.name && this.sel.pulls === number;
     if (this.page?.pull.number !== number) { this.page = null; this.files = null; this.base = ''; this.wires = []; this.goto = null; this.talk = null; }
-    this.pageTrouble = this.diffTrouble = '';
+    this.pageTrouble.pulls = this.diffTrouble = '';
     try {
       const page = await invoke<PullPage>('pull', { repo, number });
       if (!mine()) return;
@@ -316,7 +320,7 @@ class App {
       const d = await invoke<{ base: string; files: DiffFile[]; wires: Wire[] }>('pull_diff', { repo, page });
       if (mine()) { this.files = d.files; this.base = d.base; this.wires = d.wires; }
     } catch (e) {
-      if (mine()) this.page ? (this.diffTrouble = String(e)) : (this.pageTrouble = String(e));
+      if (mine()) this.page ? (this.diffTrouble = String(e)) : (this.pageTrouble.pulls = String(e));
     }
   }
   async openIssue(number: number, again = false) {
@@ -324,7 +328,7 @@ class App {
     this.sel.issues = number;
     const repo = this.name, mine = () => repo === this.name && this.sel.issues === number;
     if (this.issue?.issue.number !== number) this.issue = null;
-    this.pageTrouble = '';
+    this.pageTrouble.issues = '';
     try {
       const page = await invoke<IssuePage>('issue', { repo, number });
       if (!mine()) return;
@@ -332,7 +336,7 @@ class App {
       const i = this.issues?.items.findIndex((p) => p.number === number) ?? -1;
       if (i >= 0) this.issues!.items[i] = page.issue;
     } catch (e) {
-      if (mine()) this.pageTrouble = String(e);
+      if (mine()) this.pageTrouble.issues = String(e);
     }
   }
   /** After something was sent: the page as GitHub has it now, and the lists. */

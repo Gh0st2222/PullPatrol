@@ -13,7 +13,9 @@ if (existsSync(dir) && readdirSync(dir).length && !existsSync(`${dir}/.pullpatro
 rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
 mkdirSync(home, { recursive: true }); writeFileSync(`${dir}/.pullpatrol-test`, '');
 const world = build(dir, home, fake);
-const edit = (f) => { const w = JSON.parse(readFileSync(`${home}/gh.json`, 'utf8')); f(w); writeFileSync(`${home}/gh.json`, JSON.stringify(w)); };
+// The stand-in for `gh` holds this folder while it works. Without waiting for it, a call that is under way would write over the change.
+const edit = (f) => { const lock = `${home}/gh.lock`; for (let i = 0; ; i++) try { mkdirSync(lock); break; } catch (e) { if (i > 1500) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); }
+  try { const w = JSON.parse(readFileSync(`${home}/gh.json`, 'utf8')); f(w); writeFileSync(`${home}/gh.json`, JSON.stringify(w)); } finally { rmSync(lock, { recursive: true, force: true }); } };
 opts.world?.(edit);
 if (!opts.fresh) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [{ name: 'ann/tide-clock', about: 'Shows when the water is high', private: false, branch: 'main', permission: 'ADMIN', viewer: 'ann', merges: ['squash', 'merge', 'rebase'], labels: [['bug', 'd73a4a'], ['feature', 'a2eeef'], ['question', 'd876e3']].map(([name, color]) => ({ name, color })) }], open: 'ann/tide-clock', choices: opts.choices ?? {}, since: 1, ...opts.book }));
 if (opts.settings) writeFileSync(`${home}/settings.json`, JSON.stringify(opts.settings));

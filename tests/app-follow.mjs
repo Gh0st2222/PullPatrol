@@ -1,0 +1,32 @@
+// Keeping up with an agent: its page opens at the newest step and follows it, and what it asks for is in view wherever somebody is.
+export const options = { limit: 170 };
+export default async (t) => {
+  const gap = () => t.js("(() => { const b = document.querySelector('.detail > .body'); return Math.round(b.scrollHeight - b.scrollTop - b.clientHeight); })()"), high = () => t.js("document.querySelector('.detail > .body').scrollHeight"), steps = (n) => t.until(`document.querySelectorAll('.steps .step').length >= ${n}`, 40000);
+  await t.sees('Speed up the build'); await t.key('2'); await t.sees('Can I use it for'); await t.click('Can I use it for', '.item .open'); await t.sees('hardly any tide'); await t.speed(8); await t.key('f'); await t.click('Start', '.sheet .btn.main');
+  await steps(9); await t.until("(() => { const b = document.querySelector('.detail > .body'); return b.scrollHeight > b.clientHeight * 1.2; })()", 40000);
+  let far = 0; const first = await high(); for (let i = 0; i < 12; i++) { await t.sleep(120); far = Math.max(far, await gap()); } t.check('stays with the newest step', far < 40 && await high() > first, `${far} away, ${first} to ${await high()}`); await t.shot('f1-following');
+  // Reading something further up is left alone.
+  const mid = await t.js("(() => { const r = document.querySelector('.detail > .body').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()"); await t.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: mid[0], y: mid[1], deltaX: 0, deltaY: -500 }); await t.sleep(350);
+  const at = await t.js("document.querySelector('.detail > .body').scrollTop"), before = await high(); await steps(16); await t.sleep(200); t.check('leaves somebody alone who reads further up', await t.js("document.querySelector('.detail > .body').scrollTop") === at && await high() > before); await t.shot('f2-reading');
+  await t.click('Newest', '.newest'); await t.until("(() => { const b = document.querySelector('.detail > .body'); return b.scrollHeight - b.scrollTop - b.clientHeight < 40; })()", 4000); await t.sleep(900); t.check('one click leads back, and it follows again', await gap() < 40 && !(await t.js("!!document.querySelector('.newest')")), String(await gap()));
+  // Another page, and back.
+  await t.key('1'); await t.sees('Speed up the build'); await t.key('3'); await t.sleep(300); t.check('opens at the newest step', await gap() < 40, String(await gap()));
+
+  // It asks for a command while somebody is somewhere else.
+  await t.key('1'); await t.click('Fix a typo', '.item .open'); await t.speed(1); await t.sees('An agent waits for your answer', 60000); await t.shot('f3-elsewhere'); t.check('says so wherever one is', true); await t.click('Show it', '.pop .btn'); await t.sees('Allow once');
+  const inView = () => t.js("['Allow once', 'Refuse'].every((n) => { const b = [...document.querySelectorAll('.detail > .card button')].find((x) => x.innerText.trim() === n), r = b?.getBoundingClientRect(); return b && r.top >= 0 && r.bottom <= innerHeight && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })");
+  t.check('and not twice', !(await t.js("!!document.querySelector('.pop')"))); t.check('what it asks for is at hand at the end', await inView() && await gap() < 40, String(await gap())); await t.shot('f4-asks');
+  await t.js("document.querySelector('.detail > .body').scrollTop = 0"); await t.sleep(200); t.check('and at the top', await inView()); await t.js("document.querySelector('.detail > .body').scrollTop = 900"); await t.sleep(200); t.check('and in the middle', await inView()); await t.shot('f5-middle');
+  for (const [w, h] of [[1081, 700], [720, 520]]) { await t.size(w, h); await t.sleep(250); t.check(`and in a window of ${w} by ${h}`, await inView()); await t.shot(`f6-${w}`); } await t.size(1440, 900);
+  await t.click('Refuse', '.card .btn'); await t.type('Leave the branch here.'); await t.click('Refuse', '.card .btn'); await t.sees('Mark the place', 30000); t.check('the answer reached it', await t.told('Leave the branch here.'));
+  // One yes for everything this agent runs, also where no part of the command can be remembered. What is secret is still asked for, and it can be taken back.
+  t.check('offers it for every command', await t.js("[...document.querySelectorAll('.card .btn')].map((b) => b.innerText).join()") === 'Allow once,Always allow for this agent,Refuse', await t.js("document.querySelector('.card').innerText")); await t.shot('f6-always'); await t.click('Always allow for this agent', '.card .btn');
+  await t.sees('Look at the settings', 30000); t.check('the next command ran without a question', await t.told('Mark it again') && await t.has('Runs commands without asking')); t.check('something secret is still asked for, each time', await t.js("[...document.querySelectorAll('.card .btn')].map((b) => b.innerText).join()") === 'Allow once,Refuse', await t.js("document.querySelector('.card')?.innerText")); await t.shot('f6-secret');
+  await t.click('Ask again', '.by button'); await t.until("!document.body.innerText.includes('Runs commands without asking')"); await t.click('Refuse', '.card .btn'); await t.click('Refuse', '.card .btn'); await t.sees('Mark it for the third time', 30000); await t.sees('Allow once'); t.check('taken back, it asks again', true); await t.click('Allow once', '.card .btn');
+  await t.sees('Nothing had to change', 30000); await t.sleep(300); t.check('the card is gone', !(await t.js("!!document.querySelector('.detail > .card')")));
+
+  // The talk with the AI about a pull request works the same way.
+  await t.key('1'); await t.click('Show the time until', '.item .open'); await t.sees('What the author says'); await t.click('Ask', '.tabs button'); await t.size(1081, 520);
+  for (let i = 1; i < 5; i++) { await t.js("document.querySelector('.talk textarea').focus()"); await t.type(`Question ${i}?`); await t.key('Enter'); await t.until(`document.querySelectorAll('.talk .md').length === ${i}`); } await t.sleep(200); t.check('an answer is in view when it comes', await gap() < 40, String(await gap()));
+  await t.click('Overview', '.tabs button'); await t.sleep(150); t.check('another page starts at its top', await t.js("document.querySelector('.detail > .body').scrollTop") === 0); await t.click('Ask', '.tabs button'); await t.sleep(200); t.check('the talk at its end', await gap() < 40, String(await gap())); await t.shot('f7-ask');
+};

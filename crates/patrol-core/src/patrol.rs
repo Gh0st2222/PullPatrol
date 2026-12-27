@@ -90,6 +90,8 @@ pub struct Patrol {
     /// What was open when GitHub was last asked.
     now: Mutex<Vec<gh::Now>>,
     nudge: tokio::sync::Notify,
+    /// The same for the look at new versions.
+    renew: tokio::sync::Notify,
     looking: tokio::sync::Mutex<()>,
     cleaning: tokio::sync::Mutex<()>,
     update: Mutex<Option<Update>>,
@@ -130,6 +132,8 @@ pub struct Reply {
     pub remarks: Vec<Remark>,
     /// The commit the user looked at.
     pub head: String,
+    /// The branch it goes into.
+    pub base: String,
 }
 
 const SIGNED: &str = "\n\n<sub>Written with the help of an AI in <a href=\"https://github.com/Gh0st2222/PullPatrol\">PullPatrol</a></sub>";
@@ -176,6 +180,7 @@ impl Patrol {
             issues: Default::default(),
             now: Default::default(),
             nudge: Default::default(),
+            renew: Default::default(),
             looking: Default::default(),
             cleaning: Default::default(),
             update: Default::default(),
@@ -194,9 +199,13 @@ impl Patrol {
     }
     pub fn set_choices(&self, mut c: Choices) -> anyhow::Result<()> {
         (c.reviews, c.agents) = (c.reviews.clamp(1, 8), c.agents.clamp(1, 8));
+        c.update_minutes = c.update_minutes.clamp(1, 1440);
         c.limit = if c.limit.is_finite() { c.limit.clamp(0.0, 100_000.0) } else { 0.0 };
         self.nudge.notify_one();
         let mut b = self.book.lock().unwrap();
+        if (c.updates, c.update_minutes) != (b.choices.updates, b.choices.update_minutes) {
+            self.renew.notify_one();
+        }
         for (seats, old, new) in [(&self.review_seats, b.choices.reviews, c.reviews), (&self.agent_seats, b.choices.agents, c.agents)] {
             if new > old {
                 seats.add_permits(new - old);
@@ -349,11 +358,17 @@ impl Patrol {
     }
     /// Changes the work, saves it and shows it.
     fn change_work(&self, id: &str, f: impl FnOnce(&mut Work)) -> anyhow::Result<Work> {
+        self.note_work(id, |w| {
+            f(w);
+            w.updated = now_ms();
+        })
+    }
+    /// The same for what happens on GitHub. The time of the last change stays, because it tells what came after the agent's own work.
+    fn note_work(&self, id: &str, f: impl FnOnce(&mut Work)) -> anyhow::Result<Work> {
         let w = {
             let mut all = self.works.lock().unwrap();
             let w = all.get_mut(id).ok_or_else(|| anyhow!("This work isn't there any more."))?;
             f(w);
-            w.updated = now_ms();
             w.clone()
         };
         store::save_work(&w)?;
@@ -771,6 +786,7 @@ impl Patrol {
             let w = self.change_work(id, |w| {
                 (w.files, w.added, w.removed) = (files.iter().map(|f| f.path.clone()).collect(), files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
                 w.head.clone_from(&range.head);
+                w.follow_branch();
                 if !w.review.is_empty() {
                     w.review_before = std::mem::take(&mut w.review);
                 }
@@ -968,7 +984,7 @@ impl Patrol {
         }
         let w = self.change_work(id, |w| {
             (w.pushed, w.stage) = (head.clone(), Stage::Opened);
-            w.pr_news.clear();
+            (w.pr_news, w.pr_checks) = Default::default();
             w.error.clear();
         })?;
         if !answer.trim().is_empty() {
@@ -997,14 +1013,14 @@ impl Patrol {
     }
 
     pub async fn open_pull(&self, id: &str, title: &str, body: &str, draft: bool) -> anyhow::Result<Work> {
-        let w = self.work(id)?;
-        ensure!(!w.busy(), "The agent is still at work.");
+        ensure!(!self.work(id)?.busy(), "The agent is still at work.");
+        let w = self.note_work(id, Work::follow_branch)?;
         ensure!(w.pr_number == 0, "The pull request is open already.");
         ensure!(!w.files.is_empty(), "There is no change to send.");
         let slug = Slug::parse(&w.repo)?;
         let repo = self.repo(&slug).await?;
         let body = self.signed(body);
-        let offer = post::Offer { dir: &PathBuf::from(&w.dir), branch: &w.branch, base: &w.base, title, body: &body, draft, fork_of: (!repo.can_push()).then_some(repo.viewer.as_str()) };
+        let offer = post::Offer { dir: &PathBuf::from(&w.dir), branch: &w.branch, base: &w.base, title, body: &body, draft, me: &repo.viewer, can_push: repo.can_push() };
         let head = Mirror { slug: slug.clone(), dir: PathBuf::from(&w.dir) }.commit("HEAD").await?;
         let (number, url, to) = post::offer(&slug, offer).await?;
         self.nudge.notify_one();
@@ -1055,25 +1071,38 @@ impl Patrol {
 
     // ---- keeping up
 
-    /// Looks at GitHub every few minutes, cleans up twice a day, and asks for a new version once a day. Runs as long as the app does.
+    /// Looks at GitHub every few minutes, and cleans up twice a day. Runs as long as the app does.
     pub async fn keep_watch(self: Arc<Self>) {
-        let (mut cleaned, mut asked) = (None::<Instant>, None::<Instant>);
-        // The installer of the last update has done its work.
-        update::clean();
-        let due = |last: Option<Instant>, hours: u64| last.is_none_or(|t| t.elapsed() > Duration::from_secs(hours * 3600));
+        let (mut cleaned, mut quick) = (None::<Instant>, 0);
         loop {
-            self.look().await;
-            if due(cleaned, 12) {
+            let news = self.look().await;
+            if cleaned.is_none_or(|t| t.elapsed() > Duration::from_secs(12 * 3600)) {
                 cleaned = Some(Instant::now());
                 self.tidy(false).await;
             }
             let c = self.choices();
-            if c.updates && due(asked, 24) {
+            // Checks of a build server are done after a few minutes, so while some run it looks every minute. Not for ever: some never end.
+            let checking = self.now.lock().unwrap().iter().any(|n| n.pulls.iter().any(|p| p.checks == "run"));
+            quick = if !checking || news { 0 } else { quick + 1 };
+            let usual = if c.watch == 0 { 12 * 3600 } else if checking && quick < 30 { 60 } else { c.watch as u64 * 60 };
+            let pause = std::env::var("PULLPATROL_WATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(usual);
+            tokio::select! { _ = tokio::time::sleep(Duration::from_secs(pause)) => {}, _ = self.nudge.notified() => {} }
+        }
+    }
+    /// Asks every few minutes whether there is a newer version, on its own clock: how often GitHub is looked at doesn't matter here.
+    pub async fn keep_fresh(self: Arc<Self>) {
+        // The installer of the last update has done its work.
+        update::clean();
+        let mut asked = None::<Instant>;
+        loop {
+            let c = self.choices();
+            let every = Duration::from_secs(std::env::var("PULLPATROL_FRESH").ok().and_then(|s| s.parse().ok()).unwrap_or(c.update_minutes.max(1) as u64 * 60));
+            if c.updates && asked.is_none_or(|t| t.elapsed() >= every) {
                 asked = Some(Instant::now());
                 let _ = self.check_update().await;
             }
-            let pause = std::env::var("PULLPATROL_WATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(if c.watch == 0 { 12 * 3600 } else { c.watch as u64 * 60 });
-            tokio::select! { _ = tokio::time::sleep(Duration::from_secs(pause)) => {}, _ = self.nudge.notified() => {} }
+            let pause = if c.updates { every.saturating_sub(asked.map(|t| t.elapsed()).unwrap_or_default()).max(Duration::from_millis(200)) } else { Duration::from_secs(12 * 3600) };
+            tokio::select! { _ = tokio::time::sleep(pause) => {}, _ = self.renew.notified() => {} }
         }
     }
     /// Looks at once instead of at the next turn.
@@ -1081,11 +1110,12 @@ impl Patrol {
         self.nudge.notify_one();
     }
 
-    async fn look(self: &Arc<Self>) {
+    /// Says whether something has changed.
+    async fn look(self: &Arc<Self>) -> bool {
         let _hold = self.looking.lock().await;
         let slugs: Vec<Slug> = self.book().repos.iter().filter_map(|r| Slug::parse(&r.name).ok()).collect();
         if slugs.is_empty() {
-            return;
+            return false;
         }
         let (mut all, mut trouble) = (vec![], String::new());
         for some in slugs.chunks(4) {
@@ -1108,8 +1138,10 @@ impl Patrol {
             changed
         };
         self.follow_works().await;
+        let news = !changed.is_empty();
         (self.sink)(News::Looked { at: now_ms(), trouble, changed });
         self.review_new();
+        news
     }
 
     /// What has become of the pull requests that agents wrote.
@@ -1123,8 +1155,8 @@ impl Patrol {
             };
             if p.state == "open" {
                 let news = if w.stage != Stage::Opened { "" } else if p.decision == "changes" && !p.answered() { "Changes are asked for" } else if p.checks == "bad" { "Its checks fail" } else if p.conflicts { "It conflicts with its base branch" } else if p.decision == "approved" { "Approved" } else { "" };
-                if news != w.pr_news {
-                    let _ = self.change_work(&w.id, |w| w.pr_news = news.into());
+                if news != w.pr_news || p.checks != w.pr_checks {
+                    let _ = self.note_work(&w.id, |w| (w.pr_news, w.pr_checks) = (news.into(), p.checks.clone()));
                 }
                 continue;
             }
@@ -1148,7 +1180,7 @@ impl Patrol {
         }
         self.change_work(&w.id, |w| {
             (w.stage, w.over, w.over_at, w.notes) = (Stage::Opened, how.into(), now_ms(), notes);
-            w.pr_news.clear();
+            (w.pr_news, w.pr_checks) = Default::default();
             w.error.clear();
         })?;
         Ok(())
@@ -1315,7 +1347,7 @@ impl Patrol {
             self.note_sent(slug, number, "declined", &url);
             return Ok(url);
         }
-        let files = if r.remarks.is_empty() { Arc::new(Change { base: String::new(), files: vec![] }) } else { self.cached(&format!("{slug}#{number}@{}", r.head)).ok_or_else(|| anyhow!("Reload the pull request and try again."))? };
+        let files = if r.remarks.is_empty() { Arc::new(Change { base: String::new(), files: vec![] }) } else { self.pull_diff(slug, number, &r.base, &r.head).await? };
         let url = post::review(slug, number, &r.head, r.choice, &body, &r.remarks, &files.files).await?;
         self.note_sent(slug, number, match r.choice { Choice::Approve => "approved", Choice::RequestChanges => "changes", _ => "commented" }, &url);
         Ok(url)

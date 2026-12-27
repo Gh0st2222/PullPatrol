@@ -53,6 +53,10 @@ if (args[1] === 'graphql') {
 const method = args.includes('-X') ? args[args.indexOf('-X') + 1] : 'GET', path = args[1] === '-X' ? args[3] : args[1];
 if (method !== 'GET') appendFileSync(`${home}/gh.log`, JSON.stringify({ method, path, input }) + '\n');
 if (path.startsWith('repos/Gh0st2222/PullPatrol/')) w.release ? (say(w.release), process.exit(0)) : no('gh: Not Found (HTTP 404)', { message: 'Not Found' });
+// The fork of somebody who isn't Ann.
+const fork = `${w.viewer}/tide-clock`, forked = w.bare.replace('/ann/', `/${w.viewer}/`);
+if (path === 'repos/ann/tide-clock/forks' && w.viewer !== 'ann') { if (!existsSync(forked)) execFileSync('git', ['clone', '-q', '--bare', w.bare, forked], { stdio: 'ignore' }); say({ full_name: fork }); process.exit(0); }
+if (path.startsWith(`repos/${fork}/branches`) && existsSync(forked)) { say([{ name: 'main' }]); process.exit(0); }
 const m = /^repos\/ann\/tide-clock\/(.+)$/.exec(path)?.[1] ?? no('gh: Not Found (HTTP 404)', { message: 'Not Found' });
 const now = () => new Date().toISOString().replace(/\.\d+/, '');
 const said = (text, more = {}) => ({ author: { login: w.viewer, avatarUrl: '' }, authorAssociation: 'OWNER', body: text, bodyHTML: `<p>${text}</p>`, createdAt: now(), url: `https://github.com/ann/tide-clock/issues/1#c${Date.now()}`, ...more });
@@ -81,7 +85,9 @@ else if (/^actions\/jobs\/\d+\/logs$/.test(m)) say(['##[group]Run npm test', 'no
 else if (m.startsWith('pulls?state=open')) say([]);
 else if ((n = /^git\/refs\/heads\/(.+)$/.exec(m)?.[1]) && method === 'DELETE') { try { git('update-ref', '-d', `refs/heads/${n}`); } catch {} say(''); }
 else if (m === 'pulls' && method === 'POST') {
-  const sha = execFileSync('git', ['-C', w.bare, 'rev-parse', input.head.split(':').pop()], { encoding: 'utf8' }).trim();
+  const from = input.head.includes(':') ? forked : w.bare;
+  if (from !== w.bare) git('fetch', '-q', from, `refs/heads/${input.head.split(':').pop()}`);
+  const sha = execFileSync('git', ['-C', from, 'rev-parse', input.head.split(':').pop()], { encoding: 'utf8' }).trim();
   const like = structuredClone(w.pulls.find((p) => p.number === 15)), number = w.next++;
   w.pulls.unshift({ ...like, number, title: input.title, body: input.body, bodyHTML: `<p>${input.body}</p>`, isDraft: input.draft, headRefName: input.head, headRefOid: sha, author: { login: w.viewer, avatarUrl: '' }, viewerDidAuthor: true, labels: { nodes: [] }, url: `https://github.com/ann/tide-clock/pull/${number}`, updatedAt: now(), createdAt: now() });
   execFileSync('git', ['-C', w.bare, 'update-ref', `refs/pull/${number}/head`, sha]); save();

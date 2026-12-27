@@ -62,8 +62,8 @@
 
 <svelte:window onkeydown={key} />
 
-{#if app.pageTrouble}
-  <div class="empty"><b>This couldn't be opened</b><span class="select">{app.pageTrouble}</span></div>
+{#if app.pageTrouble.issues}
+  <div class="empty"><b>This couldn't be opened</b><span class="select">{app.pageTrouble.issues}</span><button class="btn" onclick={() => app.openIssue(app.sel.issues, true)}>Try again</button></div>
 {:else if !app.sel.issues}
   <div class="empty mid-page"><h2>Choose an issue</h2><Legend kind="issues" /></div>
 {:else if !page || !i}
@@ -118,14 +118,13 @@
       <div class="none"><div><h2>No AI has looked at this yet</h2><p class="soft">{t?.state === 'failed' ? `The last try didn't work out: ${t.error}` : 'It can read the code and say whether this is real, where it happens, and what is missing.'}</p><button class="btn main" onclick={() => app.triage([i.number])}>Look into it <kbd>R</kbd></button></div></div>
     {/if}
     <section><h3>What {i.author} says</h3><Prose html={page.html} none="There is no description." /></section>
-    {#if page.said.length}<section><h3>Conversation</h3><Talk said={page.said} author={i.author} /></section>{/if}
-    <Say number={i.number} kind="issues" />
+    <section><h3>Conversation</h3><Say number={i.number} kind="issues" /><Talk said={page.said} author={i.author} /></section>
   </div>
 
   <footer>
     {#if open}
       {#if look === 'running'}<button class="btn" onclick={() => app.do('stop', { id: t!.id })}><Icon name="stop" size={13} />Stop</button>
-      {:else}<button class="btn" class:main={look === 'none' && !w} title="Look into it (R)" onclick={() => app.triage([i.number])}>{look === 'none' ? 'Look into it' : 'Look again'}</button>{/if}
+      {:else}<button class="btn" title="Look into it (R)" onclick={() => app.triage([i.number])}>{look === 'none' ? 'Look into it' : 'Look again'}</button>{/if}
       <span class="grow"></span>
       {#if !i.assignees.includes(app.account.user ?? '')}{#if sort}<button class="btn quiet" onclick={() => also('assign')}>Assign to me</button>{/if}{/if}
       <button class="btn" class:main={look === 'fresh' && (t!.next === 'ask' || t!.next === 'discuss')} title="Comment (C)" onclick={() => ask('comment')}>Comment</button>

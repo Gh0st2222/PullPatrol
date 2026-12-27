@@ -68,7 +68,7 @@ Problems found on rereading, and what changed:
 8. *GitHub doesn't let you approve your own pull request.* The app knows and says so, instead of showing an error after the click.
 9. *An agent's "all tests pass" is a claim.* The list of commands and results comes from the log, not from its words.
 10. *Claiming is visible to others.* The dialog says exactly what will be changed on GitHub, before the click.
-11. *You may not have the right to push.* Then the branch goes to your fork.
+11. *You may not have the right to push, or the project's rules allow no new branch of that name.* Then the branch goes to your fork.
 12. *An agent that fixes an issue has to run code from the repository.* That isn't a sandbox, and the app says so. Risky commands ask first.
 
 Before the first release came a third look, at living with it for months:
@@ -79,6 +79,12 @@ Before the first release came a third look, at living with it for months:
 16. *An agent stopped where the discussion begins.* It goes on with the comments the user picks, failed checks and conflicts. Comments are untrusted text, so they can point out mistakes but not give permission.
 17. *Nobody presses reload.* GitHub is asked every few minutes, with one request for four repositories. Open lists change in place, and an open dialog is left alone.
 18. *Reviews that start by themselves spend money unseen.* They are off at first, count only pull requests opened after switching them on, start three at a time, and stop at the monthly limit.
+
+And from using it every day:
+
+19. *A question at the top of a long page is a question nobody sees.* What an agent asks for stands above the bar at the bottom, always in view, and a note says so on every other page.
+20. *Ten times the same yes is no longer a decision.* One agent can be trusted with all its commands. The two things that can't be undone, a lost drive and a secret that got out, still ask.
+21. *A log is read from its end.* Agents and answers open at the newest line and follow it, until somebody scrolls up to read.
 
 Left out of the first version, so that nothing is half done: other platforms than Windows, GitLab, an agent that pushes to someone else's pull request, and teams that share reviews.
 

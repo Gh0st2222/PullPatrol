@@ -40,8 +40,9 @@ pub struct Choices {
     pub watch: u32,
     /// A Windows notification when something is finished or an agent has a question.
     pub notify: bool,
-    /// Look once a day whether there is a newer version.
+    /// Look by itself whether there is a newer version, and how many minutes lie between two looks.
     pub updates: bool,
+    pub update_minutes: u32,
     /// How much of the drive PullPatrol may use, in gigabytes. 0 for no limit.
     pub space: u32,
     /// The merge dialog starts with deleting the branch.
@@ -62,7 +63,7 @@ pub struct Own {
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: false, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, space: 5, drop_branch: true }
+        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: false, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, update_minutes: 5, space: 5, drop_branch: true }
     }
 }
 
@@ -161,6 +162,7 @@ pub fn works() -> BTreeMap<String, Work> {
         if w.busy() {
             (w.stage, w.error) = (Stage::Stopped, "PullPatrol was closed while the agent worked. Its files are still there.".into());
         }
+        w.follow_branch();
         (w.id.clone(), w)
     }).collect()
 }

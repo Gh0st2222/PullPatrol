@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { shots } from '../lib/html';
   import { isPicture, isVideo, blob, media } from '../lib/html';
   import { app } from '../lib/store.svelte';
   import type { Choice, DiffFile, Shot, Since } from '../lib/types';
   import { ago, look as see, many, sentName, grab } from '../lib/words';
   import { brief, problems } from '../lib/problems';
-  import { after, commits, standing } from '../lib/state';
+  import { Follow } from '../lib/follow.svelte';
+  import { after, checking, commits, standing } from '../lib/state';
   import Ask from './Ask.svelte';
+  import Checks from './Checks.svelte';
   import Compose from './Compose.svelte';
   import Files from './Files.svelte';
   import Icon from './Icon.svelte';
@@ -29,9 +32,12 @@
   const s = $derived(p ? standing(p, r, ['ADMIN', 'MAINTAIN', 'WRITE'].includes(app.repo?.permission ?? '')) : null);
   const kinds: Record<string, [string, string, string]> = { open: ['good', 'pull', 'Open'], merged: ['act', 'merge', 'Merged'], closed: ['calm', 'closed', 'Closed'], draft: ['calm', 'draft', 'Draft'] };
   const badge = $derived(kinds[p?.draft && p.state === 'open' ? 'draft' : (p?.state ?? 'open')]);
-  const failing = $derived(page?.checks.filter((c) => c.state === 'bad') ?? []), running = $derived(page?.checks.filter((c) => c.state === 'run').length ?? 0);
+  const check = $derived(checking[p?.checks ?? '']);
+  let single = $state(false);
   /** Only one button is purple: the next step. */
   const first = $derived(s?.group === 'merge' ? 'merge' : look === 'none' || look === 'old' ? 'review' : look === 'fresh' ? r?.verdict?.choice : '');
+  /** The page says it large already. */
+  const loud = $derived(first === 'review' && !(tab === 'about' && (!r || look === 'none')));
   const danger = $derived(app.wires.filter((w) => w.level === 'danger').length);
   const open = $derived(p?.state === 'open');
   const push = $derived(['ADMIN', 'MAINTAIN', 'WRITE'].includes(app.repo?.permission ?? ''));
@@ -61,8 +67,12 @@
     const files = (app.files ?? []).filter((f) => f.kind !== 'removed' && (isPicture(f.path) || isVideo(f.path))).map((f) => ({ src: blob(app.name, page.pull.head, f.path), video: isVideo(f.path), name: f.path, blob: { sha: page.pull.head, path: f.path }, before: base && f.kind !== 'added' && !isVideo(f.path) ? blob(app.name, base, f.from || f.path) : undefined }));
     return [...own, ...talk, ...files].filter((s, i, all) => all.findIndex((x) => x.src === s.src) === i);
   });
+  /** The talk with the AI is read from its newest end. Every other page starts at its top. */
+  const follow = new Follow();
+  let box = $state<HTMLDivElement>();
+  $effect.pre(() => { void [app.sel.pulls, tab]; untrack(() => box && (box.scrollTop = 0)); });
   let last = 0;
-  $effect(() => { if (app.sel.pulls !== last) { last = app.sel.pulls; tab = 'about'; sheet = null; asking = false; wish = ''; onlyNew = false; } });
+  $effect(() => { if (app.sel.pulls !== last) { single = false; last = app.sel.pulls; tab = 'about'; sheet = null; asking = false; wish = ''; onlyNew = false; } });
 
   /** What came since somebody looked, whatever is open now. */
   function whatsNew() { tab = 'files'; showNew(); }
@@ -85,8 +95,8 @@
 
 <svelte:window onkeydown={key} />
 
-{#if app.pageTrouble}
-  <div class="empty"><b>This couldn't be opened</b><span class="select">{app.pageTrouble}</span></div>
+{#if app.pageTrouble.pulls}
+  <div class="empty"><b>This couldn't be opened</b><span class="select">{app.pageTrouble.pulls}</span><button class="btn" onclick={() => app.openPull(app.sel.pulls, true)}>Try again</button></div>
 {:else if !app.sel.pulls}
   <div class="empty mid-page"><h2>Choose a pull request</h2><Legend /></div>
 {:else if !page || !p}
@@ -96,6 +106,7 @@
     <div class="title"><h1 class="select">{p.title}</h1><button class="icon" title="Open on GitHub" aria-label="Open on GitHub" onclick={() => app.link(p.url)}><Icon name="link" /></button></div>
     <p class="by">
       <span class="badge tone-{badge[0]}"><Icon name={badge[1]} size={13} />{badge[2]}</span>
+      {#if check && open}<button class="chip tone-{check[0]}" title="What the project's own checks say about the newest commit" onclick={() => { tab = 'about'; single = true; if (box) box.scrollTop = 0; }}><Icon name={check[1]} size={12} />{check[2]}</button>{/if}
       <span>{#if p.avatar}<img src={media(p.avatar)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.display = 'none')} />{/if}<b>{p.mine ? 'You' : p.author}</b> {open ? (p.mine ? 'want' : 'wants') : 'wanted'} to bring {many(page.commits, 'commit')} into <span class="mono">{p.base}</span></span>
       <span class="n"><span class="ok">+{p.added}</span> <span class="bad">−{p.removed}</span></span>
       <span class="faint">#{p.number}, opened {ago(p.created)}{ago(p.updated) !== ago(p.created) ? `, last change ${ago(p.updated)}` : ''}</span>
@@ -115,19 +126,16 @@
     </div>
   </header>
 
-  <div class="body" role="tabpanel">
+  <div class="body" role="tabpanel" bind:this={box} use:follow.frame>
     {#if tab === 'about'}
-      {#if open && (p.opinions.length || p.conflicts || page.checks.length || (p.newcomer && !p.mine))}
+      {#if open && (p.opinions.length || p.conflicts || (p.newcomer && !p.mine))}
         <div class="facts">
           {#each p.opinions as w (w.by)}<span class="chip tone-{w.head && w.head !== p.head ? 'calm' : w.what === 'approved' ? 'good' : 'bad'}" title="{ago(w.at)}{w.head && w.head !== p.head ? `, ${commits(after(p, w.head)).toLowerCase()} since then` : ''}"><Icon name={w.what === 'approved' ? 'check' : 'diff'} size={12} /><span class="cut">{w.by === app.account.user ? 'You' : w.by} {w.what === 'approved' ? 'approved' : 'asked for changes'}{w.head && w.head !== p.head ? ', before the newest commits' : ''}</span></span>{/each}
           {#if p.conflicts}<span class="chip tone-bad"><Icon name="split" size={12} /><span class="cut">Conflicts with {p.base}</span></span>{/if}
-          {#each failing.slice(0, 3) as c}<button class="chip tone-bad" title="Open the log" onclick={() => app.link(c.url)}><Icon name="close" size={12} /><span class="cut">{c.name} fails</span></button>{/each}
-          {#if failing.length > 3}<span class="chip tone-bad">{failing.length - 3} more fail</span>{/if}
-          {#if running}<span class="chip tone-wait"><Icon name="clock" size={12} />{many(running, 'check')} running</span>{/if}
-          {#if page.checks.length && !failing.length && !running}<span class="chip tone-good"><Icon name="check" size={12} />Checks pass</span>{/if}
           {#if p.newcomer && !p.mine}<span class="chip tone-calm"><Icon name="person" size={12} />First time here</span>{/if}
         </div>
       {/if}
+      {#if open && page.checks.length}<Checks checks={page.checks} state={p.checks} bind:open={single} />{/if}
       {#each r?.sent ?? [] as s}<p class="sent soft"><Icon name="check" size={13} />{sentName[s.what] ?? s.what} {ago(s.at)}{#if s.url}, <button class="link" onclick={() => app.link(s.url)}>see it</button>{/if}</p>{/each}
       {#if danger}<Signs wires={app.wires} {jump} />{/if}
       {#if r && look !== 'none'}<Opinion {r} {look} {jump} />
@@ -155,9 +163,9 @@
         {:else}{#key onlyNew}<Files files={onlyNew && newer ? newer.files : app.files} findings={look === 'fresh' ? r!.findings : []} wires={onlyNew ? [] : app.wires} repo={app.name} before={onlyNew && seen ? seen.head : base} after={p.head} notes={open ? app.lines(p.number) : undefined} />{/key}{/if}
       {/if}
     {:else if tab === 'talk'}
-      {#if page.said.length || page.log.length}<Talk said={page.said} log={page.log} author={p.author} {jump} />{:else}<p class="faint">Nobody has said anything yet.</p>{/if}
       <Say number={p.number} kind="pulls" />
-    {:else if tab === 'ask'}{#key p.number}<Ask {page} />{/key}
+      {#if page.said.length || page.log.length}<Talk said={page.said} log={page.log} author={p.author} {jump} />{:else}<p class="faint">Nobody has said anything yet.</p>{/if}
+    {:else if tab === 'ask'}{#key p.number}<Ask {page} {follow} />{/key}
     {:else}
       <div class="shots">
         {#each pictures as s, i}
@@ -176,7 +184,7 @@
       {:else if asking}
         <form onsubmit={(e) => { e.preventDefault(); review(); }}><input class="field" use:grab bind:value={wish} placeholder="What should they look at in particular?" onkeydown={(e) => e.key === 'Escape' && (asking = false)} /><button class="btn main">Review</button></form>
       {:else}
-        <span class="pair"><button class="btn" class:main={first === 'review'} onclick={review} title="Review (R)">{look === 'none' ? 'Review' : 'Review again'}</button><button class="btn" class:main={first === 'review'} aria-label="Review with a wish" title="Tell the reviewers what matters to you" onclick={() => (asking = true)}><Icon name="pencil" size={13} /></button></span>
+        <span class="pair"><button class="btn" class:main={loud} onclick={review} title="Review (R)">{look === 'none' ? 'Review' : 'Review again'}</button><button class="btn" class:main={loud} aria-label="Review with a wish" title="Tell the reviewers what matters to you" onclick={() => (asking = true)}><Icon name="pencil" size={13} /></button></span>
       {/if}
       <span class="grow brk"></span>
       {#if !asking}

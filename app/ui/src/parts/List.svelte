@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from '../lib/store.svelte';
   import type { Issue, Need, Pull, Work } from '../lib/types';
-  import { after, choiceTone, commits, issueStanding, parts, signs, standing, workStanding, type Standing, type Tone } from '../lib/state';
+  import { after, checking, choiceTone, commits, issueStanding, parts, signs, standing, workStanding, type Standing, type Tone } from '../lib/state';
   import { ago, choiceName, look, lookIssue } from '../lib/words';
   import Icon from './Icon.svelte';
   import Lamps from './Lamps.svelte';
@@ -77,15 +77,19 @@
 
 {#snippet chip(tone: Tone, text: string, icon = '')}<span class="chip tone-{tone}">{#if icon}<Icon name={icon} size={12} />{/if}<span class="cut">{text}</span></span>{/snippet}
 
+{#snippet checked(state: string)}{@const c = checking[state]}{#if c}{@render chip(c[0], c[2], c[1])}{/if}{/snippet}
+
+{#snippet help()}<button class="icon" aria-label="What the signs mean" title="What the signs mean (?)" onclick={() => (app.sheet = 'legend')}><Icon name="question" size={15} /></button>{/snippet}
+
 {#snippet pull(p: Pull, s: Standing)}
   {@const r = app.reviews[p.number]}{@const l = lamp(p)}{@const live = p.state === 'open'}
   {@const later = l === 'old' ? after(p, r.head) : p.reviewed && p.reviewed !== p.head ? after(p, p.reviewed) : -1}
-  {#if live && ((l === 'fresh' && r.verdict && (!p.mine || r.error)) || p.conflicts || ['bad', 'run'].includes(p.checks) || (p.newcomer && !p.mine) || (later >= 0 && s.tone !== 'news') || (p.draft && p.decision === 'changes'))}
+  {#if live && ((l === 'fresh' && r.verdict && (!p.mine || r.error)) || p.conflicts || (p.checks && s.id !== 'checks') || (p.newcomer && !p.mine) || (later >= 0 && s.tone !== 'news') || (p.draft && p.decision === 'changes'))}
     <span class="chips">
       {#if l === 'fresh' && r.verdict && (!p.mine || r.error)}{@render chip(r.error ? 'calm' : choiceTone[r.verdict.choice], `AI: ${r.error ? 'half finished' : choiceName[r.verdict.choice].toLowerCase()}`)}{/if}
       {#if later >= 0 && s.tone !== 'news'}{@render chip('news', commits(later), 'commit')}{/if}
       {#if p.draft && p.decision === 'changes'}{@render chip('bad', 'Changes asked', 'diff')}{/if}
-      {#if p.checks === 'bad' && s.id !== 'checks'}{@render chip('bad', 'Checks fail', 'close')}{:else if p.checks === 'run'}{@render chip('calm', 'Checks run', 'clock')}{/if}
+      {@render checked(s.id === 'checks' ? '' : p.checks)}
       {#if p.conflicts && s.id !== 'conflict'}{@render chip('bad', 'Conflicts', 'split')}{/if}
       {#if p.newcomer && !p.mine}{@render chip('calm', 'New here', 'person')}{/if}
     </span>
@@ -101,23 +105,24 @@
 
 {#snippet work(w: Work)}
   {@const c = app.checks[w.id]}
+  {#if w.stage === 'opened' && !w.over && w.pr_checks && w.pr_news !== 'Its checks fail'}<span class="chips">{@render checked(w.pr_checks)}</span>{/if}
   <span class="sub"><span class="cut">{w.repo}#{w.issue}</span><span>{ago(w.updated)}</span>{#if w.pr_number}<span>Pull request #{w.pr_number}</span>{/if}<Lamps items={c ? c.axes : three} look={!c || !['running', 'done'].includes(c.state) ? 'none' : c.state === 'running' ? 'running' : 'fresh'} /></span>
 {/snippet}
 
 {#snippet need(n: Need)}
-  {#if n.ai || n.draft}<span class="chips">{#if n.draft}{@render chip('calm', 'Draft', 'draft')}{/if}{#if n.ai}{@render chip(choiceTone[n.ai], `AI: ${choiceName[n.ai].toLowerCase()}`)}{/if}</span>{/if}
+  {#if n.ai || n.draft || (n.checks && n.state !== 'checks')}<span class="chips">{#if n.draft}{@render chip('calm', 'Draft', 'draft')}{/if}{#if n.ai}{@render chip(choiceTone[n.ai], `AI: ${choiceName[n.ai].toLowerCase()}`)}{/if}{@render checked(n.state === 'checks' ? '' : n.checks)}</span>{/if}
   <span class="sub"><span class="cut">{n.repo}#{n.number}</span>{#if n.at}<span>{ago(n.at)}</span>{/if}</span>
 {/snippet}
 
 <section class="list" aria-label="List">
   <header>
-    {#if app.view === 'agents'}<h2 class="grow">Agents</h2>
-    {:else if app.view === 'inbox'}<h2 class="grow">Needs you</h2><button class="icon" aria-label="Look again" title={app.looked.at ? `Looked ${ago(app.looked.at)}` : 'Look again'} onclick={() => app.lookNow()}><span class:spin={app.looking}><Icon name="reload" size={15} /></span></button>
+    {#if app.view === 'agents'}<h2 class="grow">Agents</h2>{@render help()}
+    {:else if app.view === 'inbox'}<h2 class="grow">Needs you</h2>{@render help()}<button class="icon" aria-label="Look again" title={app.looked.at ? `Looked ${ago(app.looked.at)}` : 'Look again'} onclick={() => app.lookNow()}><span class:spin={app.looking}><Icon name="reload" size={15} /></span></button>
     {:else if hits}<h2 class="grow cut">“{hits.text}” on GitHub</h2><button class="btn small" onclick={leave}>Back to the list</button>
     {:else}
       <div class="states" role="group" aria-label="State">{#each states as [id, name]}<button class:on={app.shown[kind] === id} aria-pressed={app.shown[kind] === id} onclick={() => app.show(kind, id)}>{name}</button>{/each}</div>
       <span class="grow"></span>
-      <button class="icon" aria-label="What the signs mean" title="What the signs mean (?)" onclick={() => (app.sheet = 'legend')}><Icon name="question" size={15} /></button>
+      {@render help()}
       <button class="icon" aria-label="Reload" title="Reload (F5)" onclick={() => app.reload()}><span class:spin={app.loading[kind]}><Icon name="reload" size={15} /></span></button>
     {/if}
   </header>
@@ -129,7 +134,7 @@
   <div class="rows" class:marking={app.marked.length > 0} bind:this={box}>
     {#if app.view === 'inbox' && app.looked.trouble}<p class="late">GitHub didn't answer the last time: {app.looked.trouble}</p>{/if}
     {#if !other && trouble}
-      <div class="empty"><b>GitHub didn't answer</b><span class="select">{trouble}</span><br /><br /><button class="btn small" onclick={() => (hits ? wide() : app.load(kind))}>Try again</button></div>
+      <div class="empty"><b>GitHub didn't answer</b><span class="select">{trouble}</span><button class="btn small" onclick={() => (hits ? wide() : app.load(kind))}>Try again</button></div>
     {:else if !other && !source}
       {#each { length: 6 } as _, i}<div class="ghost pulse" style:animation-delay="{i * 90}ms"><i></i><i></i></div>{/each}
     {:else}
@@ -149,7 +154,7 @@
                 {#if (busy && !other) || !split || !s.id.match(/^(new|issue)$/)}<span class="how tone-{s.tone}">{busy && !other ? 'The AI is reading it' : s.text}</span>{/if}
                 {#if app.view === 'inbox'}{@render need(x)}{:else if app.view === 'agents'}{@render work(x)}{:else if app.view === 'pulls'}{@render pull(x, s)}{:else}{@render issue(x)}{/if}
               </button>
-              {#if app.view === 'inbox'}<button class="icon off" title="Not now. It comes back when something changes" aria-label="Put {x.title} aside" onclick={() => app.aside([x])}><Icon name="check" size={14} /></button>{/if}
+              {#if app.view === 'inbox'}<button class="icon off" title="Not now. It comes back when something changes" aria-label="Put {x.title} aside" onclick={() => app.aside([x])}><Icon name="archive" size={14} /></button>{/if}
             </div>
           {/each}
         {/if}
@@ -206,5 +211,5 @@
   .off { position: absolute; right: 6px; top: 6px; opacity: 0; background: var(--press); } .need:hover .off, .off:focus-visible { opacity: 1; }
   .ghost { padding: 13px 14px; } .ghost i { display: block; height: 11px; border-radius: 4px; background: var(--hover); } .ghost i + i { width: 45%; margin-top: 8px; }
   footer { display: flex; align-items: center; gap: 7px; padding: 8px 9px 8px 14px; border-top: 1px solid var(--line); min-height: 46px; } footer .all { margin: 0 auto; }
-  .spin { display: block; animation: spin 0.9s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } }
+  .icon > span { display: grid; } .spin { animation: spin 0.9s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } }
 </style>

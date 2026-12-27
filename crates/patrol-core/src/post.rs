@@ -139,8 +139,41 @@ pub struct Offer<'a> {
     pub title: &'a str,
     pub body: &'a str,
     pub draft: bool,
-    /// Without the right to push, the branch goes to a fork of this account.
-    pub fork_of: Option<&'a str>,
+    /// The signed-in account. Without the right to push, the branch goes to its fork.
+    pub me: &'a str,
+    pub can_push: bool,
+}
+
+/// GitHub's words for a rule that lets nobody make a branch of this name. A push that was stopped because of a secret is another matter, and no fork is a way around that.
+fn no_new_branch(e: &str) -> bool {
+    e.contains("creations being restricted") && !e.to_lowercase().contains("push protection")
+}
+
+/// The fork of this account. Asking for one that exists gives back that one.
+async fn fork(slug: &Slug) -> anyhow::Result<String> {
+    let v = rest("POST", &format!("repos/{slug}/forks"), Some(json!({"default_branch_only": true}))).await?;
+    let name = s(&v["full_name"]);
+    ensure!(!name.is_empty(), "GitHub didn't make a fork.");
+    // It takes a moment until a new one can be written to.
+    for _ in 0..20 {
+        if rest("GET", &format!("repos/{name}/branches?per_page=1"), None).await.is_ok_and(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    Ok(name)
+}
+
+/// Pushes a branch that has no pull request yet. A name the app didn't choose must not be that of a branch that is there already.
+async fn push_new(dir: &Path, to: &str, branch: &str) -> anyhow::Result<()> {
+    let base = std::env::var("PULLPATROL_GIT").unwrap_or_else(|_| "https://github.com".into());
+    let (url, what, unless) = (format!("{base}/{to}.git"), format!("HEAD:refs/heads/{branch}"), format!("--force-with-lease=refs/heads/{branch}:"));
+    let mut args = vec!["push", "-q"];
+    if !branch.starts_with(crate::work::BRANCH) {
+        args.push(&unless);
+    }
+    args.extend(["--", &url, &what]);
+    git_net(dir, &args).await.map(|_| ()).map_err(|e| if e.to_string().contains("stale info") { anyhow::anyhow!("{to} has another branch with the name {branch} already. Rename the one in the agent's folder first.") } else { e })
 }
 
 /// Pushes new commits to the branch of a pull request that is open already. Never over somebody else's.
@@ -156,25 +189,14 @@ pub async fn push(dir: &Path, to: &str, branch: &str) -> anyhow::Result<()> {
 pub async fn offer(slug: &Slug, o: Offer<'_>) -> anyhow::Result<(u64, String, String)> {
     ensure!(!o.title.trim().is_empty(), "Write a title first.");
     ensure!(o.branch != o.base, "The work is on {} itself. A pull request needs a branch of its own.", o.base);
-    let base = std::env::var("PULLPATROL_GIT").unwrap_or_else(|_| "https://github.com".into());
-    let (to, from) = match o.fork_of {
-        None => (slug.to_string(), o.branch.to_string()),
-        Some(me) => {
-            // Asking for a fork that exists gives back that one.
-            let v = rest("POST", &format!("repos/{slug}/forks"), Some(json!({"default_branch_only": true}))).await?;
-            let name = s(&v["full_name"]);
-            ensure!(!name.is_empty(), "GitHub didn't make a fork.");
-            // It takes a moment until a new one can be written to.
-            for _ in 0..20 {
-                if rest("GET", &format!("repos/{name}/branches?per_page=1"), None).await.is_ok_and(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-            (name, format!("{me}:{}", o.branch))
-        }
-    };
-    git_net(o.dir, &["push", "-q", "--", &format!("{base}/{to}.git"), &format!("HEAD:refs/heads/{}", o.branch)]).await.map_err(|e| anyhow::anyhow!("The branch couldn't be pushed. {e}"))?;
+    let mut to = if o.can_push { slug.to_string() } else { fork(slug).await? };
+    if let Err(e) = push_new(o.dir, &to, o.branch).await {
+        // The right to push doesn't mean that every branch may be made. Nobody can fork what is their own.
+        ensure!(o.can_push && !slug.owner.eq_ignore_ascii_case(o.me) && no_new_branch(&e.to_string()), "The branch couldn't be pushed. {e}");
+        to = fork(slug).await.map_err(|f| anyhow::anyhow!("The rules of {slug} don't allow a new branch with the name {}, and there is no fork to push it to. {f}", o.branch))?;
+        push_new(o.dir, &to, o.branch).await.map_err(|e| anyhow::anyhow!("The rules of {slug} don't allow a new branch with the name {}, and it couldn't be pushed to {to} either. {e}", o.branch))?;
+    }
+    let from = if to == slug.to_string() { o.branch.to_string() } else { format!("{}:{}", o.me, o.branch) };
     let v = rest("POST", &format!("repos/{slug}/pulls"), Some(json!({"title": o.title.trim(), "head": from, "base": o.base, "body": o.body.trim(), "draft": o.draft, "maintainer_can_modify": true}))).await?;
     Ok((v["number"].as_u64().unwrap_or(0), s(&v["html_url"]), to))
 }
@@ -193,6 +215,13 @@ mod tests {
         assert_eq!((on[1]["start_line"].as_u64(), on[1]["line"].as_u64()), (Some(4), Some(6)));
         assert_eq!(on[2]["line"], 4);
         assert_eq!(off, "\n- `a.rs:90`: far\n  away\n- `b.rs`: file\n- all");
+    }
+
+    #[test]
+    fn only_a_rule_about_names_leads_to_the_fork() {
+        assert!(no_new_branch("remote: error: GH013: Repository rule violations found for refs/heads/patrol/issue-7.\nremote: - Cannot create ref due to creations being restricted."));
+        assert!(!no_new_branch("remote: error: GH013: Repository rule violations found for refs/heads/x.\nremote: - GITHUB PUSH PROTECTION\nremote: - Push cannot contain secrets"));
+        assert!(!no_new_branch("remote: - Cannot create ref due to creations being restricted.\nremote: - GITHUB PUSH PROTECTION") && !no_new_branch("fatal: unable to access"));
     }
 
     #[test]

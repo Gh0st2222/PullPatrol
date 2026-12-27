@@ -16,4 +16,4 @@
   <button class="btn" disabled={!text.trim() || busy} onclick={send}>{busy ? 'Sending' : 'Send to GitHub'}</button>
 </div>
 
-<style>.say { max-width: 82ch; margin-top: 14px; display: grid; gap: 8px; justify-items: start; }</style>
+<style>.say { max-width: 82ch; margin-bottom: 18px; display: grid; gap: 8px; justify-items: start; }</style>

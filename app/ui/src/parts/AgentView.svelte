@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { render } from '../lib/md';
   import { app } from '../lib/store.svelte';
   import type { DiffFile, PullPage, Work } from '../lib/types';
+  import { checking } from '../lib/state';
+  import { Follow } from '../lib/follow.svelte';
   import { ago, many, model, money, stageName, standName, grab } from '../lib/words';
   import AskCard from './AskCard.svelte';
   import Files from './Files.svelte';
@@ -59,6 +62,12 @@
   const track: [string, string[]][] = [['Copy', ['queued', 'preparing']], ['Work', ['working']], ['Review', ['checking']], ['Your turn', ['ready', 'nothing', 'failed', 'stopped']], ['Pull request', ['opened']]];
   const at = $derived(w ? track.findIndex((t) => t[1].includes(w.stage)) : 0);
 
+  /** What the agent does is read from its newest end, like a conversation. Every other page starts at its top. */
+  const follow = new Follow();
+  let box = $state<HTMLDivElement>();
+  $effect.pre(() => { void [w?.id, tab]; untrack(() => box && (box.scrollTop = 0)); });
+  const doing = $derived.by(() => { const p = log?.plan ?? [], n = p.findIndex((x) => x.status === 'doing'); return n < 0 ? '' : `Step ${n + 1} of ${p.length}: ${p[n].text}`; });
+
   let last = '', stage = '';
   $effect(() => {
     const id = w?.id ?? '', session = w?.session, s = w?.stage ?? '';
@@ -74,7 +83,8 @@
       if (session) app.loadLog(id);
     }
   });
-  $effect(() => { if (tab === 'files' && !files && w && w.files.length) app.do<DiffFile[]>('work_diff', { id: w.id, new: onlyNew }).then((f) => (files = f ?? [])); });
+  // The answer for the other choice, or for another agent, can still be on its way.
+  $effect(() => { if (tab !== 'files' || files || !w?.files.length) return; const { id, head } = w, only = onlyNew; app.do<DiffFile[]>('work_diff', { id, new: only }).then((f) => { if (w?.id === id && w.head === head && onlyNew === only) files = f ?? []; }); });
 
   function jump(path: string, line: number) { tab = 'files'; app.goto = { path, line }; }
   async function back() {
@@ -104,7 +114,7 @@
 {:else}
   <header>
     <div class="title"><h1 class="select">{w.title}</h1><button class="icon" title="Open the issue on GitHub" aria-label="Open the issue on GitHub" onclick={() => app.link(w.url)}><Icon name="link" /></button></div>
-    <p class="by"><span>{w.feature ? 'Feature request' : 'Issue'} {w.repo}#{w.issue}</span>{#if w.files.length}<span class="n"><span class="ok">+{w.added}</span> <span class="bad">−{w.removed}</span></span>{/if}<span class="faint">{model(w.model)}{money(w.cost) ? `, ${money(w.cost)}` : ''}</span><span class="faint">{ago(w.updated)}</span></p>
+    <p class="by"><span>{w.feature ? 'Feature request' : 'Issue'} {w.repo}#{w.issue}</span>{#if w.files.length}<span class="n"><span class="ok">+{w.added}</span> <span class="bad">−{w.removed}</span></span>{/if}<span class="faint">{model(w.model)}{money(w.cost) ? `, ${money(w.cost)}` : ''}</span><span class="faint">{ago(w.updated)}</span>{#if w.stage === 'opened' && !w.over && checking[w.pr_checks]}{@const c = checking[w.pr_checks]}<span class="chip tone-{c[0]}"><Icon name={c[1]} size={12} />{c[2]}</span>{/if}{#if log?.trust && w.stage !== 'opened'}<span class="chip tone-wait"><Icon name="terminal" size={12} />Runs commands without asking</span><button class="link" onclick={() => app.do('trust', { session: w.session, on: false })}>Ask again</button>{/if}</p>
     <ol class="track" aria-label="Progress">{#each track as [name], i}<li class:done={i < at} class:now={i === at} class:pulse={i === at && busy} aria-current={i === at ? 'step' : undefined}><i></i>{name}</li>{/each}</ol>
     <div class="tabs" role="tablist">
       {#if w.report}<button role="tab" aria-selected={tab === 'result'} class:on={tab === 'result'} onclick={() => (tab = 'result')}>Result</button>{/if}
@@ -114,8 +124,7 @@
     </div>
   </header>
 
-  <div class="body" role="tabpanel">
-    {#if asks[0]}{#key asks[0].id}<AskCard ask={asks[0]} session={w.session} more={asks.length - 1} />{/key}{/if}
+  <div class="body" role="tabpanel" bind:this={box} use:follow.frame>
     {#if w.error}<p class="trouble select"><Icon name="warn" />{w.error}</p>{/if}
     {#if w.pr_news && w.stage === 'opened'}<p class="trouble"><Icon name={w.pr_news === 'Approved' ? 'check' : 'warn'} /><span>Pull request #{w.pr_number}: {w.pr_news.toLowerCase()}.</span></p>{/if}
     {#each w.notes as n}<p class="trouble soft select"><Icon name="warn" />{n}</p>{/each}
@@ -133,14 +142,18 @@
       {#if files}<Files {files} findings={r?.findings ?? []} repo={w.repo} before={onlyNew ? w.pushed : w.from} after={w.head} notes={busy || w.stage === 'opened' ? undefined : notes} />{:else}<p class="faint pulse">Loading</p>{/if}
     {:else if tab === 'review' && r}<Opinion {r} look={r.state === 'running' ? 'running' : 'fresh'} {jump} work />{#if r.error}<p class="bad select">{r.error}</p>{/if}
     {:else}
+      {#key w.id}<div class="talk" use:follow.content>
       {#if log?.plan.length}<ul class="plan">{#each log.plan as p}<li class={p.status}><i></i>{p.text}</li>{/each}</ul>{/if}
       {#if log}<Steps entries={log.entries} running={log.running} text={log.text} dir={w.dir} />{/if}
-      {#if busy}<p class="faint pulse" role="status">{stageName[w.stage]}</p>{:else if !log}<p class="faint">There are no steps yet.</p>{/if}
+      {#if asks[0]}<p class="end wait" role="status"><Icon name="question" size={14} />It waits for your answer</p>{:else if busy}<p class="end faint" role="status"><span class="pulse">{stageName[w.stage]}</span>{#if doing}<span class="cut" title={doing}>{doing}</span>{/if}</p>{:else if !log}<p class="faint">There are no steps yet.</p>{/if}
+      </div>{/key}
     {/if}
   </div>
+  <div class="over">{#if tab === 'steps' && follow.away}<button class="btn small newest" onclick={follow.down}><Icon name="down" size={13} />Newest</button>{/if}</div>
+  {#if asks[0]}{#key asks[0].id}<AskCard ask={asks[0]} session={w.session} more={asks.length - 1} />{/key}{/if}
 
   <footer>
-    {#if w.stage === 'opened'}<span class="grow soft">{w.over ? `Pull request #${w.pr_number} is ${w.over}. The agent's copy is ${w.notes.length ? 'still here' : 'gone'}.` : `Pull request #${w.pr_number} is open.`}</span><button class="btn" onclick={() => (sheet = 'discard')}>Clean up</button>
+    {#if w.stage === 'opened'}<span class="grow soft">{w.over ? `Pull request #${w.pr_number} is ${w.over}. The agent's copy is ${w.notes.length ? 'still here' : 'gone'}.` : `Pull request #${w.pr_number} is open${w.head_repo && w.head_repo !== w.repo ? `, with its branch in ${w.head_repo}` : ''}.`}</span><button class="btn" onclick={() => (sheet = 'discard')}>Clean up</button>
       {#if !w.over}<button class="btn" class:main={['Changes are asked for', 'Its checks fail', 'It conflicts with its base branch'].includes(w.pr_news)} title="Let the agent answer comments, repair checks, or change something" onclick={goOn}><Icon name="bolt" size={14} />Continue</button>{/if}
       <button class="btn" class:main={!w.pr_news || w.pr_news === 'Approved'} onclick={() => { if (w.repo === app.name) { app.go('pulls'); app.openPull(w.pr_number); } else app.link(w.pr_url); }}>Show it</button>
     {:else}
@@ -197,6 +210,8 @@
 {/if}
 
 <style>
+  .over { position: relative; flex: none; height: 0; z-index: 3; } .newest { position: absolute; right: 26px; bottom: 12px; background: var(--float); box-shadow: var(--shadow); } .newest:hover { background: var(--hover); }
+  .end { display: flex; gap: 12px; margin-top: 9px; min-width: 0; } .end .pulse { flex: none; } .wait { color: var(--act); font-weight: 600; align-items: center; gap: 7px; }
   .mid-page { margin: auto; max-width: 420px; }
   .track { display: flex; list-style: none; margin: 3px 0 12px; padding: 0; } .track li { position: relative; flex: 1; padding-top: 15px; color: var(--faint); font-size: 0.93em; } .track i { position: absolute; left: 0; top: 3px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--line-strong); background: var(--bg); z-index: 1; } .track li:not(:last-child)::before { content: ''; position: absolute; left: 8px; right: 0; top: 6.5px; height: 1.5px; background: var(--line-strong); }
   .track .done { color: var(--soft); } .track .done i { background: var(--soft); border-color: var(--soft); } .track .done::before { background: var(--soft) !important; } .track .now { color: var(--text); font-weight: 600; } .track .now i { background: var(--accent); border-color: var(--accent); }

@@ -18,6 +18,9 @@ export const signs: Record<string, [Tone, string]> = {
 };
 const stand = (id: string, group: string, text: string, more = ''): Standing => ({ id, group, text, more, tone: signs[id][0], icon: signs[id][1] });
 
+/** What the project's own build server says about the newest commit. */
+export const checking: Record<string, [Tone, string, string]> = { run: ['wait', 'clock', 'Being checked'], bad: ['bad', 'close', 'Checks fail'], ok: ['good', 'check', 'Checks pass'] };
+
 /** The parts of each list, in the order in which they matter. */
 export const parts: Record<'pulls' | 'issues' | 'agents' | 'inbox', [string, string, Tone][]> = {
   pulls: [['turn', 'Your turn', 'act'], ['merge', 'Ready to merge', 'good'], ['new', 'Not reviewed yet', 'new'], ['wait', 'Waiting for others', 'wait'], ['draft', 'Drafts', 'calm']],
@@ -45,7 +48,7 @@ export function standing(p: Pull, r: Review | undefined, push: boolean): Standin
     const by = p.opinions.filter((w) => w.what === 'approved').map((w) => w.by).join(' and ') || 'Somebody', more = `${by} approved it.`;
     if (p.checks === 'bad') return stand(p.mine ? 'checks' : 'waiting', p.mine ? 'turn' : 'wait', 'Approved, but checks fail', more);
     if (p.conflicts) return stand(p.mine ? 'conflict' : 'waiting', p.mine ? 'turn' : 'wait', `Approved, but it conflicts with ${p.base}`, more);
-    if (p.checks === 'run') return stand('waiting', 'wait', 'Approved, the checks still run', more);
+    if (p.checks === 'run') return stand('waiting', 'wait', 'Approved, still being checked', more);
     return push ? stand('merge', 'merge', 'Approved, ready to merge', more) : stand('waiting', 'wait', 'Approved, waiting to be merged', more);
   };
   if (p.mine) {
@@ -59,7 +62,7 @@ export function standing(p: Pull, r: Review | undefined, push: boolean): Standin
     if (seen === 'old') return stand('again', 'turn', `${commits(after(p, r!.head))} since the AI looked`, 'Review it again to see what is solved.');
     if (seen === 'fresh' && !likes) return stand('fix', 'turn', found ? `The AI found ${found === 1 ? 'a problem' : `${found} problems`}` : 'The AI is not sure about it', 'Copy the problems for the AI that writes your code, or fix them yourself.');
     if (p.decision === 'waiting') return stand('waiting', 'wait', 'Waiting for a review', 'The project wants somebody else to approve it.');
-    if (likes) return p.checks === 'run' ? stand('waiting', 'wait', 'The checks still run', 'The AI would approve it.') : push ? stand('merge', 'merge', 'Nothing stands against merging', 'The AI would approve it, and nobody asked for changes.') : stand('waiting', 'wait', 'Waiting to be merged');
+    if (likes) return p.checks === 'run' ? stand('waiting', 'wait', 'Still being checked', 'The AI would approve it.') : push ? stand('merge', 'merge', 'Nothing stands against merging', 'The AI would approve it, and nobody asked for changes.') : stand('waiting', 'wait', 'Waiting to be merged');
     return stand('new', 'new', 'Not reviewed yet', 'Let the AI look at it before others do.');
   }
   if (n >= 0 && p.my_word === 'changes') return stand('back', 'turn', `${p.author} pushed ${low(commits(n))} after your request`, `You asked for changes ${ago(p.my_word_at)}. ${pushed(p)}`);

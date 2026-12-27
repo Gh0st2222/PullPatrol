@@ -2,9 +2,10 @@
   import { render } from '../lib/md';
   import { app } from '../lib/store.svelte';
   import type { PullPage } from '../lib/types';
+  import type { Follow } from '../lib/follow.svelte';
   import { ago, money } from '../lib/words';
   /** Questions to the AI about this pull request. Nothing of it goes to GitHub. */
-  let { page }: { page: PullPage } = $props();
+  let { page, follow }: { page: PullPage; follow: Follow } = $props();
   const p = $derived(page.pull), turns = $derived(app.talk?.number === p.number ? app.talk.turns : []);
   const busy = $derived(turns.find((t) => t.state === 'running'));
   const key = $derived(`ask:${app.name}#${p.number}`), text = $derived<string>(app.drafts[key] ?? '');
@@ -17,7 +18,7 @@
   async function forget() { if ((await app.do('forget_talk', { repo: app.name, number: p.number })) !== undefined) app.talk = { repo: app.name, number: p.number, turns: [] }; }
 </script>
 
-<div class="talk">
+<div class="talk" use:follow.content>
   {#if !turns.length}
     <p class="soft">Ask anything about this change. The AI looks into the code before it answers. Only you see this.</p>
     <div class="ideas">{#each ideas as q}<button class="btn small" onclick={() => ask(q)}>{q}</button>{/each}</div>

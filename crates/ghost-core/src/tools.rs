@@ -198,6 +198,7 @@ async fn permit_secret(c: &Ctx, why: &str, mut ask: Ask) -> Result<(), Output> {
         return Ok(());
     }
     ask.always.clear();
+    ask.trust = false;
     permit(c, Verdict::Ask(why.into()), ask).await?;
     c.live.with(|s| s.meta.secrets = true);
     Ok(())
@@ -528,7 +529,7 @@ async fn save(c: &Ctx, path: &Path, before: &str, doc: Doc, created: bool) -> Ou
     let view = json!({"path": shown, "patch": clip(&patch, 60_000), "added": add, "removed": del, "created": created});
     let mut a = Ask::new("edit", format!("{} {shown}", if created { "Create" } else { "Change" }), "");
     a.view = view.clone();
-    a.always = "Allow all edits in this session".into();
+    a.always = "Always allow edits for this agent".into();
     if permit(c, if c.looks_only { Verdict::Deny("A helper that only looks can't change files.".into()) } else { perm::write(c.live.mode(), is_inside(path, &c.project), &path.to_string_lossy()) }, a).await? {
         c.engine.set_mode(&c.live, Mode::Auto);
     }
@@ -588,7 +589,12 @@ async fn permit_command(c: &Ctx, cmd: &str, about: &str, cwd: &Path) -> Result<b
     if let Some(p) = &prefix {
         q.always = format!("Always allow \"{p}\" in this project");
     }
-    let verdict = perm::command(mode, cmd, &rules);
+    let severe = perm::risk(cmd).0 == perm::Risk::Severe;
+    q.trust = !severe;
+    let verdict = match perm::command(mode, cmd, &rules) {
+        Verdict::Ask(_) if !severe && c.live.peek(|s| s.meta.trust) => Verdict::Allow,
+        v => v,
+    };
     let secret = {
         let (cmd, cwd) = (cmd.to_string(), cwd.to_path_buf());
         tokio::task::spawn_blocking(move || secrets::in_command(&cmd, &cwd)).await.map_err(anyhow::Error::from)?
@@ -603,6 +609,7 @@ async fn permit_command(c: &Ctx, cmd: &str, about: &str, cwd: &Path) -> Result<b
         }
         (_, _, Some(site)) => {
             q.always.clear();
+            q.trust = false;
             permit(c, Verdict::Ask(format!("The agent has seen something secret in this session, and this contacts {site}")), q).await?;
         }
         (v, ..) => {

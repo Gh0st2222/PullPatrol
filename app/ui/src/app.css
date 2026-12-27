@@ -131,7 +131,7 @@ p { margin: 0; }
 .sheet > .acts:last-child { position: sticky; bottom: -20px; z-index: 2; margin-bottom: -20px; padding: 13px 0 18px; background: var(--float); }
 .sheet h2 { font-size: 1.24em; } .acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .check { display: flex; align-items: flex-start; gap: 10px; padding: 5px 0; } .check .sw { margin-top: 1px; } .check small { display: block; color: var(--faint); }
-.empty { padding: 48px 24px; text-align: center; color: var(--faint); } .empty b { display: block; color: var(--text); font-weight: 600; margin-bottom: 4px; }
+.empty { padding: 48px 24px; text-align: center; color: var(--faint); } .empty b { display: block; color: var(--text); font-weight: 600; margin-bottom: 4px; } .empty > .btn { display: flex; width: fit-content; margin: 14px auto 0; }
 .pulse { animation: pulse 1.5s ease-in-out infinite; } @keyframes pulse { 50% { opacity: 0.35; } }
 
 .hljs-comment, .hljs-quote { color: var(--faint); font-style: italic; }

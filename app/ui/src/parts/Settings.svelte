@@ -27,7 +27,7 @@
   const news: Flip[] = [
     ['notify', 'Tell me through Windows', 'When a review is finished, an agent has a question, its work is ready, or there is a new version. Only while this window is not in front'],
   ];
-  const fresh: Flip[] = [['updates', 'Look for new versions by itself', 'When PullPatrol starts, and once a day. Nothing is installed without you']];
+  const fresh: Flip[] = [['updates', 'Look for new versions by itself', 'When PullPatrol starts, and every few minutes after that. Nothing is installed without you']];
   let looking = $state(false), newest = $state(false);
   async function look() { looking = true; newest = false; newest = (await app.checkUpdate()) === null; looking = false; }
   const pages = $derived<[SettingsPage, string][]>([['ai', 'AI'], ['work', 'Reviews and agents'], ...(app.name ? [['repo', base(app.name)] as [SettingsPage, string]] : []), ['news', 'Notifications'], ['money', 'Costs'], ['space', 'Space'], ['look', 'Look and keys'], ['about', 'Updates']]);
@@ -123,6 +123,7 @@
         {#if app.update}<p>Version {app.update.version} is out.</p><div class="acts"><button class="btn main" onclick={() => (app.sheet = 'update')}>See what is new</button></div>
         {:else}<div class="acts"><button class="btn" disabled={looking} onclick={look}>{looking ? 'Asking GitHub' : 'Look for a new version'}</button>{#if newest}<span class="ok" role="status">This is the newest version.</span>{/if}</div>{/if}
         {@render flips(fresh)}
+        {#if c.updates}<label class="every"><span>Minutes between two looks</span><input class="field few" type="number" min="1" max="1440" value={c.update_minutes} onchange={(e) => set({ update_minutes: e.currentTarget.value.trim() ? Math.min(1440, Math.max(1, Math.round(+e.currentTarget.value) || 1)) : 5 }).then(() => { if (e.target) (e.target as HTMLInputElement).value = String(c.update_minutes); })} /></label>{/if}
         <p class="faint foot">Built on <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/ghost-harness')}>Ghost</button>. Free for noncommercial use and for your own work. <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/PullPatrol')}>Source and licence</button>, <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/PullPatrol/blob/main/THIRD-PARTY.txt')}>what it is made of</button></p>
       {/if}
     </div>{/key}

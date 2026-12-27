@@ -80,6 +80,8 @@ pub struct Ask {
     pub view: Value,
     /// Label of the button that remembers the answer. Empty for none.
     pub always: String,
+    /// Whether the user can allow this and every other command of the session at once.
+    pub trust: bool,
 }
 
 impl Ask {
@@ -93,6 +95,9 @@ pub struct Answer {
     pub allow: bool,
     #[serde(default)]
     pub always: bool,
+    /// This command and all that come after it in the session.
+    #[serde(default)]
+    pub trust: bool,
     #[serde(default)]
     pub note: String,
     /// The user is asleep, so nobody answered.
@@ -829,6 +834,12 @@ impl Engine {
         self.send_meta(l);
     }
 
+    /// Whether the commands of this session run without a question.
+    pub fn trust(&self, l: &Live, on: bool) {
+        l.with(|s| s.meta.trust = on);
+        self.send_meta(l);
+    }
+
     // ---- questions and approvals
 
     pub async fn ask(&self, l: &Live, ask: Ask, cancel: &CancellationToken) -> Answer {
@@ -1109,10 +1120,16 @@ impl Engine {
 
     pub fn answer(&self, session: &str, ask: &str, a: Answer) -> anyhow::Result<()> {
         let l = self.open(session)?;
-        let found = l.asks.lock().unwrap().remove(ask);
-        if let Some((_, tx)) = found {
-            let _ = tx.send(a);
+        let Some((asked, tx)) = l.asks.lock().unwrap().remove(ask) else { return Ok(()) };
+        if a.allow && a.trust && asked.trust {
+            self.trust(&l, true);
+            // Others that wait for the same answer have it now.
+            let same: Vec<_> = l.asks.lock().unwrap().extract_if(|_, (x, _)| x.trust).collect();
+            for (_, (_, tx)) in same {
+                let _ = tx.send(Answer { allow: true, ..Default::default() });
+            }
         }
+        let _ = tx.send(a);
         Ok(())
     }
 

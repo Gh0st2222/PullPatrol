@@ -86,7 +86,8 @@ fn run() {
                 }))
             });
             app.manage(App { patrol: patrol.clone(), installer: Default::default() });
-            tauri::async_runtime::spawn(patrol.keep_watch());
+            tauri::async_runtime::spawn(patrol.clone().keep_watch());
+            tauri::async_runtime::spawn(patrol.keep_fresh());
             if let Some(w) = app.get_webview_window("main") {
                 frame::restore(&w, quiet);
             }

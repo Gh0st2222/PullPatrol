@@ -10,6 +10,7 @@
   import IssueView from './parts/IssueView.svelte';
   import List from './parts/List.svelte';
   import PullView from './parts/PullView.svelte';
+  import Pops from './parts/Pops.svelte';
   import Rail from './parts/Rail.svelte';
   import Repos from './parts/Repos.svelte';
   import Settings from './parts/Settings.svelte';
@@ -67,7 +68,7 @@
         <List />
         <section class="detail" aria-label="Details">
           <button class="to-list" onclick={() => app.leave()}><Icon name="left" size={14} />Back to the list</button>
-          {#if shows === 'pulls'}<PullView />{:else if shows === 'issues'}<IssueView />{:else if shows === 'agents'}<AgentView />{:else}<div class="empty" style="margin: auto; max-width: 420px"><img src={logo} width="170" height="120" alt="" style="margin-bottom: 18px" /><b>Choose something</b>The inbox collects what waits for you in all your repositories. The check mark puts something aside until it changes.</div>{/if}
+          {#if shows === 'pulls'}<PullView />{:else if shows === 'issues'}<IssueView />{:else if shows === 'agents'}<AgentView />{:else}<div class="empty" style="margin: auto; max-width: 420px"><img src={logo} width="170" height="120" alt="" style="margin-bottom: 18px" /><b>Choose something</b>The inbox collects what waits for you in all your repositories. The box at the right of a row puts it aside until something changes.</div>{/if}
         </section>
       </main>
     {/if}
@@ -75,7 +76,8 @@
 </div>
 
 {#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{:else if app.sheet === 'update'}<Update />
-{:else if app.sheet === 'legend'}<Sheet label="What the signs mean" close={() => (app.sheet = null)} width={470}><h2 style="margin-bottom: 16px">What the signs mean</h2><Legend kind={app.view === 'issues' ? 'issues' : 'pulls'} /><div class="acts" style="margin-top: 20px"><button class="btn" onclick={() => (app.sheet = null)}>Close</button></div></Sheet>{/if}
+{:else if app.sheet === 'legend'}<Sheet label="What the signs mean" close={() => (app.sheet = null)} width={470}><h2 style="margin-bottom: 16px">What the signs mean</h2><Legend kind={shows === 'issues' || shows === 'agents' ? shows : 'pulls'} /><div class="acts" style="margin-top: 20px"><button class="btn" onclick={() => (app.sheet = null)}>Close</button></div></Sheet>{/if}
+<Pops seen={shows === 'agents' ? app.sel.agents : ''} />
 {#if app.gallery}<Viewer />{/if}
 {#if app.closing}
   <Sheet label="Close PullPatrol" close={() => (app.closing = 0)} width={440}>

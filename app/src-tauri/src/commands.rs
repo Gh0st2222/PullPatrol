@@ -3,7 +3,6 @@
 use crate::App;
 use patrol_core::diff::File;
 use patrol_core::gh::{self, Account, Found, Issue, IssuePage, Page, Pull, PullPage, Repo, Slug};
-use patrol_core::ghost_core::config::Mode;
 use patrol_core::ghost_core::engine::Answer;
 use patrol_core::ghost_core::services::Service;
 use patrol_core::patrol::{Claim, Fresh, GoOn, Reply};
@@ -32,7 +31,7 @@ fn slug(s: &str) -> Res<Slug> {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, ready, quit, running, update_check, update_get, update_run, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
-        send_back, go_on, push_more, work_page, answer, set_mode, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
+        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
     ]
 }
 
@@ -280,9 +279,9 @@ async fn answer(app: State<'_, App>, session: String, ask: String, answer: Answe
     app.patrol.engine.answer(&session, &ask, answer).map_err(e)
 }
 #[tauri::command]
-async fn set_mode(app: State<'_, App>, session: String, mode: Mode) -> Res<()> {
+async fn trust(app: State<'_, App>, session: String, on: bool) -> Res<()> {
     let live = app.patrol.engine.open(&session).map_err(e)?;
-    app.patrol.engine.set_mode(&live, mode);
+    app.patrol.engine.trust(&live, on);
     Ok(())
 }
 #[tauri::command]

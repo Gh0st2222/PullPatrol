@@ -117,10 +117,10 @@ There is also `patrol` for the terminal, for example `patrol review owner/repo#1
 - **What the AI service sees.** Changes, the files the reviewers open, descriptions, comments and pictures go to the service you chose. PullPatrol has no server of its own and collects nothing. Names and prices of models come from models.dev, and agents may look things up on the web.
 - **Your GitHub account.** PullPatrol works through `gh` and never sees your token.
 - **Reviews run nothing.** Reviewers only read. They have no terminal, no network and no way to post.
-- **Agents do run code.** To test a fix, an agent runs commands from the repository on your computer, with your rights. That isn't a sandbox. Risky commands ask first, and you can have every command ask.
+- **Agents do run code.** To test a fix, an agent runs commands from the repository on your computer, with your rights. That isn't a sandbox. Risky commands ask first, and you can have every command ask. If you trust one agent, a click lets it go on without asking, except where a command could erase a drive or show a secret to the AI.
 - **Costs.** Settings show what the AI has cost, by day, month and repository, and you can set a limit per month.
 - **Space on your drive.** Repositories are copied without their old file versions, and copies you haven't used for long go when a limit is reached. Settings show what takes how much, and a button cleans up. When you uninstall, tick **Delete the application data** and nothing stays.
-- **Updates.** PullPatrol asks GitHub for a new version when it starts and once a day. You can switch that off. Nothing is installed without your click, and a download that isn't exactly the file GitHub describes is thrown away.
+- **Updates.** PullPatrol asks GitHub for a new version when it starts and every 5 minutes. You can choose how often, or switch it off. Nothing is installed without your click, and a download that isn't exactly the file GitHub describes is thrown away.
 - **An AI can be wrong.** Three green lamps are advice, not a guarantee.
 
 It can't change someone else's pull request, and it only knows GitHub and Windows.
