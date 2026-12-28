@@ -15,7 +15,7 @@ export default async (t) => {
   await t.click('Start 2 agents'); await t.until("document.querySelectorAll('.rows .item').length === 2"); await t.sleep(700); await t.shot('34-working');
   await t.until("document.body.innerText.includes('Has a question for you')", 30000); await t.click('Show heights in feet', '.item .open'); await t.sees('What should I build?'); t.check('its question is announced', t.notices().some((x) => x.title === 'An agent has a question'), JSON.stringify(t.notices())); await t.shot('35-question');
   await t.click('Nothing for now', '.card button'); await t.sees('git push origin HEAD', 20000); await t.shot('36-permission'); await t.click('Refuse', '.card .btn'); await t.click('Refuse', '.card .btn');
-  await t.until("[...document.querySelectorAll('.rows .item')].some(i => /heights/.test(i.innerText) && !/Working|Has a question|Checking/.test(i.innerText))", 30000); await t.shot('37-nothing');
+  await t.until("[...document.querySelectorAll('.rows .item')].some(i => /heights/.test(i.innerText) && !/working|has a question|checking/i.test(i.innerText))", 30000); await t.shot('37-nothing');
   t.check('the refused push did not happen', !t.posted().some((x) => /pulls$/.test(x.path)));
   await t.click('Clock shows 24:00', '.item .open'); await t.until("document.querySelector('.track .now')?.innerText.trim() === 'Your turn'", 60000); await t.sees('What really ran'); await t.shot('38-ready');
   t.check('the reviewers sent it back once, and then it passed', await t.js("[...document.querySelectorAll('.item.on .lamps svg')].every(s => s.classList.contains('pass'))"));
