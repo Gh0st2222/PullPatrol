@@ -1626,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-browser"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1640,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1691,7 +1691,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-screen"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "fastrand",
@@ -3490,7 +3490,7 @@ dependencies = [
 
 [[package]]
 name = "patrol-app"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "patrol-core",
@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "patrol-cli"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "patrol-core",
@@ -3518,7 +3518,7 @@ dependencies = [
 
 [[package]]
 name = "patrol-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

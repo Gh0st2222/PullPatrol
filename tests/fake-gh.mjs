@@ -38,6 +38,11 @@ if (args[1] === 'graphql') {
     const words = v.q.split(/\s+/).filter((x) => !/^(repo|is|sort):/.test(x)).map((x) => x.toLowerCase());
     if (!v.q.startsWith('repo:ann/tide-clock ')) no('the search left the repository');
     say({ data: { search: page((v.q.includes('is:pr') ? w.pulls : w.issues.map(issue)).filter((x) => words.every((k) => `${x.title} ${x.body}`.toLowerCase().includes(k))), v) } });
+  } else if (q.includes('checkSuites(')) {
+    // Which checks haven't run: "held" are workflows that wait for an approval. An approved one runs.
+    const tip = (p) => { const c = p.commits.nodes[0]?.commit?.statusCheckRollup, of = (name, k, conclusion) => ({ conclusion, workflowRun: { databaseId: p.number * 100 + k, event: 'pull_request', workflow: { name } } }); let files = p.touches ?? []; if (!p.touches) try { files = git('diff', '--name-only', `main...${p.headRefOid}`).split('\n').filter(Boolean); } catch {} return { ...p, files: { totalCount: files.length, nodes: files.map((path) => ({ path })) }, tip: { nodes: [{ commit: { statusCheckRollup: c ?? null, checkSuites: { nodes: (p.held ?? []).map((h, k) => of(h, k, 'ACTION_REQUIRED')) } } }] } }; };
+    const here = `${v.o}/${v.n}` === 'ann/tide-clock', open = here ? w.pulls.filter((p) => p.state === 'OPEN') : [];
+    say({ data: { repository: v.i ? { pullRequest: tip(w.pulls.find((p) => p.number === v.i)) } : { pullRequests: page(open.map(tip), v) } } });
   } else if (q.includes('viewer{repositories')) say({ data: { viewer: { repositories: { nodes: w.repos } } } });
   else {
     const r = w.repos.find((r) => r.nameWithOwner.toLowerCase() === `${v.o}/${v.n}`.toLowerCase());
@@ -112,7 +117,11 @@ if ((n = /^pulls\/(\d+)$/.exec(m)?.[1])) {
   p.state = 'MERGED'; save(); say({ merged: true });
 } else if ((n = /^compare\/(.+)\.\.\.(\w+)\?/.exec(m))) say({ merge_base_commit: { sha: git('merge-base', n[1], n[2]) } });
 else if (/^actions\/jobs\/\d+\/logs$/.test(m)) say(['##[group]Run npm test', 'not ok 3 - changelog has a line', '##[error]Process completed with exit code 1.'].map((l) => `2026-12-26T10:00:00.0000000Z ${l}`).join('\n'));
-else if (m.startsWith('pulls?state=open')) say([]);
+else if ((n = /^actions\/runs\/(\d+)\/approve$/.exec(m)?.[1])) {
+  const p = w.pulls.find((p) => p.number === Math.floor(n / 100));
+  if (p.stubborn) no('gh: Forbidden (HTTP 403)', { message: 'Must have admin rights to Repository.' });
+  p.approved = [...(p.approved ?? []), +n]; if (p.approved.length >= p.held.length) { p.held = []; p.commits.nodes = [{ commit: { statusCheckRollup: { state: 'PENDING' } } }]; p.updatedAt = now(); } save(); say({});
+} else if (m.startsWith('pulls?state=open')) say([]);
 else if ((n = /^git\/refs\/heads\/(.+)$/.exec(m)?.[1]) && method === 'DELETE') { try { git('update-ref', '-d', `refs/heads/${n}`); } catch {} say(''); }
 else if (m === 'pulls' && method === 'POST') {
   const from = input.head.includes(':') ? forked : w.bare;
@@ -127,6 +136,6 @@ else if (m === 'pulls' && method === 'POST') {
   if (what === 'comments') { const c = said(input.body); p.thread.nodes.push(c); p.comments.totalCount++; save(); say({ html_url: c.url }); }
   else if (what === 'labels') { const all = w.repos[0].labels.nodes; for (const l of input.labels) if (!p.labels.nodes.some((x) => x.name === l)) p.labels.nodes.push(all.find((x) => x.name === l)); save(); say([]); }
   else if (what === 'assignees') { if (!w.noAssign) p.assignees.nodes = input.assignees.map((login) => ({ login })); save(); say({ assignees: p.assignees.nodes }); }
-  else if (method === 'PATCH') { if (input.state) p.state = input.state.toUpperCase(); p.updatedAt = now(); save(); say({}); }
+  else if (method === 'PATCH') { if (input.state === 'open' && p.state === 'CLOSED' && p.wakes) p.held = ['build']; if (input.state) p.state = input.state.toUpperCase(); p.updatedAt = now(); save(); say({}); }
 } else if ((n = /^contents\/(.+)\?ref=(\w+)$/.exec(m))) say(execFileSync('git', ['-C', w.bare, 'show', `${n[2]}:${decodeURIComponent(n[1])}`], { maxBuffer: 1e8 }));
 else no('gh: Not Found (HTTP 404)', { message: 'Not Found' });

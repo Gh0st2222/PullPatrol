@@ -34,6 +34,7 @@
   const s = $derived(p ? standing(p, r, ['ADMIN', 'MAINTAIN', 'WRITE'].includes(app.repo?.permission ?? '')) : null);
   const kinds: Record<string, [string, string, string]> = { open: ['good', 'pull', 'Open'], merged: ['act', 'merge', 'Merged'], closed: ['calm', 'closed', 'Closed'], draft: ['calm', 'draft', 'Draft'] };
   const badge = $derived(kinds[p?.draft && p.state === 'open' ? 'draft' : (p?.state ?? 'open')]);
+  const idle = $derived(app.idling.some((i) => i.number === p?.number));
   const check = $derived(checking[p?.checks ?? '']);
   let single = $state(false);
   const waits = $derived(!!p && (app.waits('pull', p.number) >= 0 || !!app.reader(p)));
@@ -110,6 +111,7 @@
     <p class="by">
       <span class="badge tone-{badge[0]}"><Icon name={badge[1]} size={13} />{badge[2]}</span>
       {#if check && open}<button class="chip tone-{check[0]}" title="What the project's own checks say about the newest commit" onclick={() => { tab = 'about'; single = true; if (box) box.scrollTop = 0; }}><Icon name={check[1]} size={12} />{check[2]}</button>{/if}
+      {#if idle && open}<button class="chip tone-wait" title="Shows why, and starts them" onclick={() => app.runChecks(p.number)}><Icon name="play" size={12} />{check ? 'Run the other checks' : 'Run the checks'}</button>{/if}
       <span>{#if p.avatar}<img src={media(p.avatar)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.display = 'none')} />{/if}<b>{p.mine ? 'You' : p.author}</b> {open ? (p.mine ? 'want' : 'wants') : 'wanted'} to bring {many(page.commits, 'commit')} into <span class="mono">{p.base}</span></span>
       <span class="n"><span class="ok">+{p.added}</span> <span class="bad">−{p.removed}</span></span>
       <span class="faint">#{p.number}, opened {ago(p.created)}{ago(p.updated) !== ago(p.created) ? `, last change ${ago(p.updated)}` : ''}</span>

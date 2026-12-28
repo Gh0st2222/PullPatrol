@@ -47,6 +47,8 @@ export interface Busy { id: string; kind: 'review' | 'issue' | 'agent'; repo: st
 export interface Handed { id: string; from: string; to: string; kind: 'pull' | 'issue'; repo: string; number: number; title: string; text: string; at: number }
 export interface Team { room: string; me: string; repos: string[]; people: { name: string; device: string; at: number; busy: Busy[] }[]; notes: Handed[]; trouble: string; at: number }
 /** Another pull request that gets in the way of one. */
+/** A pull request with checks that haven't run. */
+export interface Idle { number: number; title: string; author: string; head: string; held: string[]; ci: string[]; unseen: boolean; conflicts: boolean }
 export interface Clash { number: number; title: string; who: string; mine: boolean; draft: boolean; issue: number; files: string[]; same: number }
 export interface Turn { id: string; ask: string; answer: string; state: State; step: string; error: string; at: number; head: string; cost: number }
 export interface Talk { repo: string; number: number; turns: Turn[] }

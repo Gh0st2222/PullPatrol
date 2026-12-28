@@ -1872,6 +1872,12 @@ impl Patrol {
         self.note_sent(slug, number, "reopened", "");
         Ok(())
     }
+    /// Starts checks that haven't run.
+    pub async fn start_checks(&self, slug: &Slug, number: u64, head: &str, again: bool) -> anyhow::Result<()> {
+        // It is closed for a moment, and nobody may take that for the end of it, or an agent's work would be put away.
+        let _hold = if again { Some(self.looking.lock().await) } else { None };
+        crate::idle::start(slug, number, head, again).await
+    }
     pub async fn comment(&self, slug: &Slug, number: u64, body: &str) -> anyhow::Result<String> {
         let url = post::comment(slug, number, &self.signed(body)).await?;
         self.note_sent(slug, number, "commented", &url);

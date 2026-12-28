@@ -14,6 +14,7 @@
   import Pops from './parts/Pops.svelte';
   import Rail from './parts/Rail.svelte';
   import Repos from './parts/Repos.svelte';
+  import RunChecks from './parts/RunChecks.svelte';
   import Settings from './parts/Settings.svelte';
   import Sheet from './parts/Sheet.svelte';
   import Update from './parts/Update.svelte';
@@ -77,7 +78,7 @@
   {/if}
 </div>
 
-{#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{:else if app.sheet === 'update'}<Update />
+{#if app.sheet === 'settings'}<Settings />{:else if app.sheet === 'repos'}<Repos />{:else if app.sheet === 'claim'}<Claim />{:else if app.sheet === 'update'}<Update />{:else if app.sheet === 'checks'}<RunChecks />
 {:else if app.sheet === 'legend'}<Sheet label="What the signs mean" close={() => (app.sheet = null)} width={470}><h2 style="margin-bottom: 16px">What the signs mean</h2><Legend kind={shows === 'issues' || shows === 'agents' ? shows : 'pulls'} /><div class="acts" style="margin-top: 20px"><button class="btn" onclick={() => (app.sheet = null)}>Close</button></div></Sheet>{/if}
 <Pops seen={shows === 'agents' ? app.sel.agents : ''} />
 {#if app.handing}<HandOver />{/if}

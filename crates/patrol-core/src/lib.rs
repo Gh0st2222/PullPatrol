@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod diff;
 pub mod gh;
+pub mod idle;
 pub mod media;
 pub mod mirror;
 pub mod patrol;

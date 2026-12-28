@@ -63,6 +63,8 @@ On your own pull request, where GitHub takes no request for changes, **Copy the 
 
 When the author pushes again, **New since your review** shows only what is new. The next AI review reads only that too, with everything in mind that was found before, and says which problems are solved. It costs a fraction of the first one. Under **Ask** you can ask the AI anything about the change. Only you see that.
 
+**Run checks**, above the list, starts the checks of all pull requests where they haven't run. GitHub holds them back when somebody from outside sends a change. PullPatrol says which ones change the checks themselves, so you can look first.
+
 Select several pull requests, and they go into the review queue. It waits for the project's checks, so nothing is spent on a change that doesn't build. You can change the order, start one at once or pause it. Pull requests that solve the same issue or change the same files warn you before you merge the wrong one first.
 
 ## Together, without doing it twice
@@ -128,6 +130,7 @@ There is also `patrol` for the terminal, for example `patrol review owner/repo#1
 - **What a team sees.** The reviews of the repositories you share, what you are reviewing, which issues your agents have, and what you hand over. Not what it cost, your drafts, or your instructions for the AI. Whoever is in the team can write to its repository, so invite only people you trust, and remember that a shared review of a private repository can be read by the whole team.
 - **Reviews run nothing.** Reviewers only read. They have no terminal, no network and no way to post.
 - **Agents do run code.** To test a fix, an agent runs commands from the repository on your computer, with your rights. That isn't a sandbox. Risky commands ask first, and you can have every command ask. If you trust one agent, a click lets it go on without asking, except where a command could erase a drive or show a secret to the AI. Once an agent has seen something secret, it asks before it contacts a website, until you allow that for good.
+- **Checks run code too.** Starting the checks of a pull request runs its code on the project's build servers. GitHub asks for a maintainer's yes for a reason, so look at a stranger's change first. PullPatrol only starts the version you were shown.
 - **Costs.** Settings show what the AI has cost, by day, month and repository, and you can set a limit per month.
 - **Space on your drive.** Repositories are copied without their old file versions, and copies you haven't used for long go when a limit is reached. Settings show what takes how much, and a button cleans up. When you uninstall, tick **Delete the application data** and nothing stays.
 - **Updates.** PullPatrol asks GitHub for a new version when it starts and every 5 minutes. You can choose how often, or switch it off. Nothing is installed without your click, and a download that isn't exactly the file GitHub describes is thrown away.

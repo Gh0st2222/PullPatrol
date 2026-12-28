@@ -107,8 +107,9 @@
   {@const later = l === 'old' ? after(p, r.head) : p.reviewed && p.reviewed !== p.head ? after(p, p.reviewed) : -1}
   {@const says = l === 'fresh' && r.verdict && (!p.mine || r.error)}
   <!-- The heading says how the checks stand. Only the ones that still run have more to tell. -->
+  {@const kept = !!p.checks && app.idling.some((i) => i.number === p.number)}
   {@const checks = s.id === 'checks' || (part === p.checks && p.checks !== 'run') ? '' : p.checks}
-  {#if open && (doing || mate || broken || says || p.conflicts || clash || checks || (p.newcomer && !p.mine) || (later >= 0 && s.tone !== 'news') || (p.draft && p.decision === 'changes'))}
+  {#if open && (doing || mate || broken || says || p.conflicts || clash || checks || kept || (p.newcomer && !p.mine) || (later >= 0 && s.tone !== 'news') || (p.draft && p.decision === 'changes'))}
     <span class="chips">
       {@render marks(doing, mate?.to)}
       {#if broken}{@render chip('bad', 'Review failed', 'warn')}{/if}
@@ -116,6 +117,7 @@
       {#if later >= 0 && s.tone !== 'news'}{@render chip('news', commits(later), 'commit')}{/if}
       {#if p.draft && p.decision === 'changes'}{@render chip('bad', 'Changes asked', 'diff')}{/if}
       {@render checked(checks, p)}
+      {#if kept}{@render chip('wait', 'Some checks not started', 'clock')}{/if}
       {#if p.conflicts && s.id !== 'conflict'}{@render chip('bad', 'Conflicts', 'split')}{/if}
       {#if clash}{@render chip('wait', clash.issue ? `Solves #${clash.issue} like #${clash.number}` : `Overlaps with #${clash.number}`, 'warn')}{/if}
       {#if p.newcomer && !p.mine}{@render chip('calm', 'New here', 'person')}{/if}
@@ -197,6 +199,7 @@
       {#each { length: 6 } as _, i}<div class="ghost pulse" style:animation-delay="{i * 90}ms"><i></i><i></i></div>{/each}
     {:else}
       {#if moved}<button class="door" onclick={() => app.goto_stage(app.view, moved.id)}><Icon name="right" size={15} /><span class="grow">What you have open is in <b>{moved.name}</b> now</span><span class="link">Go there</span></button>{/if}
+      {#if app.view === 'pulls' && live && !q && !line && app.idling.length}<div class="door calm"><span class="grow">Checks haven't run on <b>{app.idling.length}</b></span><button class="btn small" title="Shows why, and starts them" onclick={() => app.runChecks()}><Icon name="play" size={12} />Run checks</button></div>{/if}
       {#if line}{@render queue()}{/if}
       {#each line ? [] : parts as g (`${app.view}:${stage}:${g.id}`)}<section class="part" aria-label={g.name || undefined}>
         {#if g.id}
@@ -284,7 +287,7 @@
   .turns { position: absolute; right: 6px; top: 7px; display: flex; gap: 1px; padding: 1px; border-radius: 8px; background: var(--float); border: 1px solid var(--line-strong); opacity: 0; } .queued:is(:hover, :focus-within, .on) .turns { opacity: 1; } @media (hover: none) { .turns { opacity: 1; } } .turns .icon { width: 27px; height: 26px; } .flip { transform: rotate(180deg); }
   .flow { display: flex; padding: 0 10px 7px 11px; color: var(--faint); font-size: 0.93em; } footer .all small { color: var(--faint); font-weight: 400; margin-left: 9px; } footer .all { height: auto; min-height: 27px; flex-wrap: wrap; justify-content: center; }
   .still { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; margin: 2px 4px 8px; padding: 9px 12px; border-radius: 9px; background: color-mix(in srgb, var(--mid) 13%, transparent); } .still p { flex: 1 1 12em; }
-  .words { display: block; margin-top: 2px; color: var(--soft); } .door { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px 9px 17px; border-radius: 9px; color: var(--soft); } .door:hover { background: var(--hover); color: var(--text); } .door b { color: var(--text); font-weight: 600; } .door .grow { overflow-wrap: anywhere; }
+  .words { display: block; margin-top: 2px; color: var(--soft); } .door { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px 9px 17px; border-radius: 9px; color: var(--soft); } .door.calm { padding: 5px 4px 8px 11px; } .door:not(.calm):hover { background: var(--hover); color: var(--text); } .door b { color: var(--text); font-weight: 600; } .door .grow { overflow-wrap: anywhere; }
   .more { margin: 12px auto; display: flex; max-width: 100%; height: auto; min-height: 27px; padding: 3px 9px; white-space: normal; }
   .late { padding: 4px 9px 8px; color: var(--mid); font-size: 0.93em; overflow-wrap: anywhere; }
   .off { position: absolute; right: 6px; top: 6px; opacity: 0; background: var(--press); } .need:hover .off, .off:focus-visible { opacity: 1; }

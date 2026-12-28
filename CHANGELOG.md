@@ -1,5 +1,10 @@
 # Changes
 
+## 0.3.3
+
+- **Run checks.** GitHub holds back the checks of outsiders until somebody with write access starts them, and sometimes it starts none at all. The list says how many pull requests that is, and one button starts them all. You see why each one waits. Those that change the checks themselves are pointed out and not chosen for you, and the same goes for those that have to be closed and opened again. A single one can be started from its page.
+- A pull request whose checks have only partly run says so.
+
 ## 0.3.2
 
 - **Every list has stages**, with their numbers at the left. Pull requests go from To review and Your decision to Delivered, Not delivered yet, Ready to merge and Held up. Your own ones and drafts have places of their own. Issues and agents are split the same way.

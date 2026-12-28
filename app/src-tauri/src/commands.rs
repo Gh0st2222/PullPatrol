@@ -11,6 +11,7 @@ use patrol_core::storage::Use;
 use patrol_core::store::{Choices, Own};
 use patrol_core::talk::Talk;
 use patrol_core::team::{self, Team};
+use patrol_core::idle::Idle;
 use patrol_core::overlap::Clash;
 use patrol_core::update::Update;
 use patrol_core::watch::Need;
@@ -34,7 +35,7 @@ fn slug(s: &str) -> Res<Slug> {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, ready, quit, running, update_check, update_get, update_run, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
-        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
+        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, idle_checks, start_checks, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
     ]
 }
 
@@ -213,6 +214,16 @@ async fn queue_pause(app: State<'_, App>, on: bool) -> Res<()> {
 #[tauri::command]
 async fn overlaps(app: State<'_, App>, repo: String) -> Res<BTreeMap<u64, Vec<Clash>>> {
     Ok(app.patrol.overlaps(&repo))
+}
+
+/// Open pull requests with checks that haven't run.
+#[tauri::command]
+async fn idle_checks(repo: String) -> Res<Vec<Idle>> {
+    patrol_core::idle::find(&slug(&repo)?).await.map_err(e)
+}
+#[tauri::command]
+async fn start_checks(app: State<'_, App>, repo: String, number: u64, head: String, again: bool) -> Res<()> {
+    app.patrol.start_checks(&slug(&repo)?, number, &head, again).await.map_err(e)
 }
 
 // ---- the team

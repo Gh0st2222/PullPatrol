@@ -93,6 +93,7 @@ And from looking after a repository with somebody else:
 24. *What teammates share is written by others.* It is read as text, with a limit for its size, and can't trigger anything.
 25. *A second look cost as much as the first.* The reviewers get the difference to the version they know, their findings from then, and the tools to read the rest. If nearly everything was written anew, they start over. If the change is the same, nothing is read.
 26. *Reviews of changes that don't build are wasted.* The queue waits for the checks.
+27. *A missing check looks like nothing at all.* GitHub waits for a yes that nobody is asked for. The list counts what is held back, and one click starts it. A change of the workflows needs a second look first, because it decides what runs.
 
 Left out so that nothing is half done: other platforms than Windows, GitLab, and an agent that pushes to someone else's pull request.
 
