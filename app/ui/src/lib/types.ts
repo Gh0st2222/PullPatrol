@@ -54,7 +54,28 @@ export interface Turn { id: string; ask: string; answer: string; state: State; s
 export interface Talk { repo: string; number: number; turns: Turn[] }
 export interface Settings { ready: boolean; model: string; effort: string; theme: string; text_size: number; choices: Choices; own: Record<string, Own>; allowed: Record<string, string[]>; ghost: { id: string; name: string }[] }
 export interface Service { id: string; name: string; about: string; url: string; api: 'chat' | 'responses' | 'messages'; keys: string; keyless: boolean; connected: boolean; own: boolean }
-export interface Model { id: string; name: string; context: number; vision: boolean; efforts: string[]; price_in: number; price_out: number; priced: boolean; featured: boolean }
+export interface Model { id: string; name: string; context: number; vision: boolean; efforts: string[]; price_in: number; price_out: number; priced: boolean; featured: boolean; /** The maker's list price per 1M tokens, on a market such as Pro. */ list_in?: number; list_out?: number }
+/** One plan as the in-app plans sheet shows it. */
+export interface Plan { key: string; name: string; price_usd: number; popular: boolean; tagline: string; allowance_usd: number; max_parallel: number; max_repos: number | null; devices: number }
+/** The plans of this app's product, from Starter to Max X2. */
+export interface PlanList { product: string; pro_name: string; currency: string; interval: string; tiers: Plan[]; total_models: number | null; no_refund: string }
+/** What one reply cost on a Pro plan, and what is left this month. */
+export interface ProUse { cost_usd: number; used_period_usd: number; used_week_usd: number; used_5h_usd: number; remaining_usd: number }
+export interface ProLimits { five_hour_usd: number; week_usd: number; month_usd: number; max_parallel: number; max_repos: number | null; devices: number }
+/** The Pro plan as the gateway reports it. */
+export interface ProMe { product: string; tier_key: string; tier_name: string; status: string; commercial_licence: boolean; allowance_usd: number; used_period_usd: number; used_week_usd: number; used_5h_usd: number; limits: ProLimits; period_start: string; period_end: string; cancel_at_period_end: boolean; remaining_usd: number; portal_url: string; upgrade_url: string }
+/** The Pro account on the gateway: the person signed in with Google or GitHub. */
+export interface AccountUser { id: string; email: string; name: string; picture: string; providers: { google: boolean; github: boolean } }
+/** One computer linked to a Pro plan. */
+export interface AccountDevice { id: string; name: string; created_at: string; last_seen_at: string }
+/** A plan on the account: the same fields as ProMe, plus its computers. */
+export interface AccountSubscription extends ProMe { subscription_id: string; usable: boolean; devices: AccountDevice[] }
+/** The signed-in account and its plans. `device_error` says why this computer could not join the plan. */
+export interface AccountView { user: AccountUser; subscriptions: AccountSubscription[]; device_error: string }
+/** Where "Continue with Google / GitHub" starts: open `url` in the browser, then poll the sign-in with `code`. */
+export interface AuthStart { code: string; url: string; interval: number; expires_in: number }
+/** One poll of the sign-in. */
+export type AccountPoll = { state: 'pending' } | { state: 'signed_in'; view: AccountView } | { state: 'failed'; message: string }
 export interface Account { gh: boolean; git: boolean; user: string | null; trouble: string | null }
 /** A picture or a video to look at. `before` is the same file in its old version. */
 export interface Shot { src: string; video: boolean; name: string; before?: string; url?: string; blob?: { sha: string; path: string } }

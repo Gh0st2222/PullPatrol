@@ -115,7 +115,7 @@
         {#if t.missing.length}<section><h3>What is missing</h3><ul class="select">{#each t.missing as x}<li>{@html inline(x)}</li>{/each}</ul></section>{/if}
       </div>
       {#if labels.length && sort && open}<p class="label"><span class="soft">Suggested labels</span>{#each labels as l}<span class="tag">{l}</span>{/each}<button class="btn small" onclick={() => also('label', { labels })}>Add {labels.length === 1 ? 'it' : 'them'}</button></p>{/if}
-      <p class="faint foot">Read {ago(t.finished)} by {model(t.model)}{money(t.usage.cost) ? `, for ${money(t.usage.cost)}` : ''}. Nothing was run for this.</p>
+      <p class="faint foot">Read {ago(t.finished)} by {model(t.model)}{#if t.model.startsWith('patrolpro:')} · Included in PullPatrol Pro{:else if money(t.usage.cost)}{`, for ${money(t.usage.cost)}`}{/if}. Nothing was run for this.</p>
     {:else if look === 'none' && open}
       <div class="none"><div><h2>No AI has looked at this yet</h2><p class="soft">{t?.state === 'failed' ? `The last try didn't work out: ${t.error}` : 'It can read the code and say whether this is real, where it happens, and what is missing.'}</p><button class="btn" class:main={!app.mates('agent', i.number).length} onclick={() => app.triage([i.number])}>Look into it <kbd>R</kbd></button></div></div>
     {/if}

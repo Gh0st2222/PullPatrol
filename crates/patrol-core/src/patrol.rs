@@ -235,6 +235,31 @@ impl Patrol {
     pub fn choices(&self) -> Choices {
         self.book.lock().unwrap().choices.clone()
     }
+    /// The Pro plan's limits, when `model` (as chosen, or the one for everything) is this app's Pro service.
+    fn pro_limits_for(&self, model: &str) -> Option<ghost_core::pro::ProLimits> {
+        let full = self.engine.settings().full(model);
+        if full.starts_with(&format!("{}:", ghost_core::services::pro_id())) {
+            self.engine.pro_cached().map(|m| m.limits)
+        } else {
+            None
+        }
+    }
+    /// How many reviews (and agents) may run at once: the chosen number, capped by the Pro plan's limit.
+    fn review_limit(&self) -> usize {
+        let c = self.choices();
+        let max = self.pro_limits_for(&c.review_model).or_else(|| self.pro_limits_for(&c.work_model)).map_or(8, |l| (l.max_parallel as usize).clamp(1, 8));
+        c.reviews.clamp(1, 8).min(max)
+    }
+    /// Applies the Pro plan's parallel limit to the saved choices: a Starter plan runs one review and one agent at once.
+    pub fn sync_pro_limits(self: &Arc<Self>) {
+        let c = self.choices();
+        let max = self.pro_limits_for(&c.review_model).or_else(|| self.pro_limits_for(&c.work_model)).map_or(8, |l| (l.max_parallel as usize).clamp(1, 8));
+        if c.reviews > max || c.agents > max {
+            if self.keep_choices(c).is_ok() {
+                self.pump();
+            }
+        }
+    }
     pub fn set_choices(self: &Arc<Self>, c: Choices) -> anyhow::Result<()> {
         self.keep_choices(c)?;
         self.pump();
@@ -242,6 +267,10 @@ impl Patrol {
     }
     fn keep_choices(&self, mut c: Choices) -> anyhow::Result<()> {
         (c.reviews, c.agents) = (c.reviews.clamp(1, 8), c.agents.clamp(1, 8));
+        // On a Pro plan, one review and one agent at once only on Starter, two on Pro, four on Max, eight on Max X2.
+        let max = self.pro_limits_for(&c.review_model).or_else(|| self.pro_limits_for(&c.work_model)).map_or(8, |l| (l.max_parallel as usize).clamp(1, 8));
+        c.reviews = c.reviews.min(max);
+        c.agents = c.agents.min(max);
         c.update_minutes = c.update_minutes.clamp(1, 1440);
         c.limit = if c.limit.is_finite() { c.limit.clamp(0.0, 100_000.0) } else { 0.0 };
         self.nudge.notify_one();
@@ -261,6 +290,16 @@ impl Patrol {
         b.save()
     }
     pub fn set_own(&self, repo: &str, mut own: Own) -> anyhow::Result<()> {
+        // Repositories that review themselves are limited on a Pro plan: 3 on Starter, 15 on Pro, unlimited above.
+        if own.auto {
+            let b = self.book.lock().unwrap();
+            if let Some(max) = self.pro_limits_for(&b.choices.review_model).and_then(|l| l.max_repos) {
+                let others = b.own.iter().filter(|(name, o)| o.auto && !name.eq_ignore_ascii_case(repo)).count();
+                if others >= max as usize {
+                    anyhow::bail!("Your plan includes auto-review on {max} repositor{}. Upgrade for more.", if max == 1 { "y" } else { "ies" });
+                }
+            }
+        }
         let mut b = self.book.lock().unwrap();
         // Only what comes after the switch is reviewed by itself. Nobody wants to pay for a hundred old ones.
         own.since = match b.own.get(repo) { _ if !own.auto => 0, Some(o) if o.auto => o.since, _ => now_ms() };
@@ -610,7 +649,7 @@ impl Patrol {
         Ok(())
     }
     fn line_up(self: &Arc<Self>, mut item: Item) {
-        let limit = self.choices().reviews;
+        let limit = self.review_limit();
         {
             let mut q = self.queue.lock().unwrap();
             // A click counts also while the queue stands still, as long as somebody is free.
@@ -677,7 +716,8 @@ impl Patrol {
             } else if q.paused == "limit" {
                 q.paused.clear();
             }
-            while let Some(i) = q.next(c.reviews.clamp(1, 8)) {
+            let limit = c.reviews.clamp(1, 8).min(self.pro_limits_for(&c.review_model).or_else(|| self.pro_limits_for(&c.work_model)).map_or(8, |l| (l.max_parallel as usize).clamp(1, 8)));
+            while let Some(i) = q.next(limit) {
                 start.push(i);
             }
             q.clone()

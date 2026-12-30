@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Account, Ask, Busy, Clash, DiffFile, Entry, Idle, Issue, IssuePage, Model, Need, Own, Page, Pull, PullPage, Queue, Remark, Repo, Review, Service, Settings, Shot, Since, Talk, Team, Triage, Wire, Wish, Work } from './types';
+import type { Account, Ask, Busy, Clash, DiffFile, Entry, Idle, Issue, IssuePage, Model, Need, Own, Page, ProMe, Pull, PullPage, Queue, Remark, Repo, Review, Service, Settings, Shot, Since, Talk, Team, Triage, Wire, Wish, Work } from './types';
 
 export type View = 'inbox' | 'pulls' | 'issues' | 'agents';
 export type SettingsPage = 'ai' | 'work' | 'repo' | 'team' | 'news' | 'money' | 'space' | 'look' | 'about';
@@ -18,7 +18,7 @@ class App {
   repo = $derived(this.repos.find((r) => r.name === this.name));
 
   view = $state<View>('pulls');
-  sheet = $state<'settings' | 'repos' | 'claim' | 'update' | 'legend' | 'checks' | null>(null);
+  sheet = $state<'settings' | 'repos' | 'claim' | 'update' | 'legend' | 'checks' | 'plans' | null>(null);
   pulls = $state<Page<Pull> | null>(null);
   issues = $state<Page<Issue> | null>(null);
   shown = $state({ pulls: 'open', issues: 'open' });
@@ -58,6 +58,8 @@ class App {
 
   services = $state<Service[]>([]);
   models = $state<Model[]>([]);
+  /** The PullPatrol Pro plan as last read from the gateway, or null when no Pro service is connected. */
+  pro = $state<ProMe | null>(null);
   gallery = $state<{ shots: Shot[]; at: number } | null>(null);
   toast = $state<{ text: string; bad: boolean; id: number } | null>(null);
   closing = $state(0);
@@ -176,7 +178,15 @@ class App {
     if (r) { this.models = r.models; this.take(r.settings); }
   }
   /** After a service was connected or disconnected. */
-  async refresh() { await Promise.all([this.loadServices(), this.loadModels()]); }
+  async refresh() { await Promise.all([this.loadServices(), this.loadModels(), this.loadPro()]); }
+  /** Reads the Pro plan (cached for 30 s unless `force`). Leaves the last one when the gateway can't be reached. */
+  async loadPro(force = false) {
+    const r = await this.do<ProMe | null>('pro_status', { force });
+    if (r === undefined) return;
+    this.pro = r ?? null;
+    // Putting the plan's limits in place can lower the reviews and agents that run at once.
+    if (r) await this.loadModels();
+  }
 
   hear(n: any) {
     if (n.type === 'review') {

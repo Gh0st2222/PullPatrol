@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app, type SettingsPage } from '../lib/store.svelte';
-  import type { Choices, Settings } from '../lib/types';
+  import type { AccountView, Choices, ProMe, Settings } from '../lib/types';
   import { base, money, size } from '../lib/words';
   import Connect from './Connect.svelte';
   import FromGhost from './FromGhost.svelte';
@@ -18,7 +18,7 @@
   const efforts = $derived(app.models.find((m) => m.id === s.model)?.efforts ?? []);
   const sorted = $derived([...app.models].sort((a, b) => +b.featured - +a.featured || a.name.localeCompare(b.name)));
   /** The models to choose from. `none` is the way back to the one for everything. */
-  const models = (value: string, none = '') => [...(none ? [{ id: '', name: none }] : []), ...(value && !app.models.some((m) => m.id === value) ? [{ id: value, name: value.split(':').pop()! }] : []), ...sorted.map((m) => ({ id: m.id, name: m.name, more: m.priced ? `$${m.price_in} in, $${m.price_out} out` : '' }))];
+  const models = (value: string, none = '') => [...(none ? [{ id: '', name: none }] : []), ...(value && !app.models.some((m) => m.id === value) ? [{ id: value, name: value.split(':').pop()! }] : []), ...sorted.map((m) => ({ id: m.id, name: m.name, more: m.id.startsWith('patrolpro:') ? `included${m.list_in && m.price_in > 0 ? ` · ${Math.max(0, Math.round((1 - m.price_in / m.list_in) * 100))}% below list` : ''}` : m.priced ? `$${m.price_in} in, $${m.price_out} out` : '' }))];
   type Flip = [keyof Choices, string, string];
   const work: Flip[] = [
     ['wait_checks', 'Wait for the checks of the project', 'A review starts when they pass, and not at all by itself when they fail. You can always start it at once'],
@@ -45,7 +45,25 @@
   const close = () => { if (page === 'repo') keepRule(); app.sheet = null; };
 
   let sum = $state<Sum | null>(null), saved = $state<Saved | null>(null), use = $state<Use | null>(null), cleaning = $state(false), freed = $state<number | null>(null);
-  $effect(() => { if (page === 'money') { app.do<Sum>('spending').then((x) => (sum = x ?? null)); app.do<Saved>('savings').then((x) => (saved = x ?? null)); } if (page === 'space') { freed = null; app.do<Use>('storage').then((x) => (use = x ?? null)); } });
+  let pair = $state('');
+  /** The signed-in Pro account, when there is one. */
+  let acct = $state<AccountView | null>(null);
+  const pro = $derived(app.pro);
+  const workMax = $derived(pro ? Math.min(8, Math.max(1, pro.limits.max_parallel)) : 8);
+  const pct = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
+  /** How much of a limit is used, as a percentage: what users see instead of money. */
+  const share = (used: number, limit: number) => { const p = pct(used, limit); return used > 0 && p === 0 ? '<1%' : `${p}%`; };
+  const day = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+  const bars = (p: ProMe): [string, number, number][] => [['5 hours', p.used_5h_usd, p.limits.five_hour_usd], ['Week', p.used_week_usd, p.limits.week_usd], ['Month', p.used_period_usd, p.limits.month_usd]];
+  async function openPortal() { const url = await app.do<string>('pro_portal', { tier: null }); if (url) app.do('open_link', { url }); }
+  async function addPair() { const r = await app.do<{ pair_code: string; expires_in: number }>('pro_pair_begin'); if (r) pair = `${r.pair_code.slice(0, 4)}-${r.pair_code.slice(4)}`; }
+  async function signOut() {
+    await app.do('account_logout');
+    acct = null;
+    pair = '';
+    await app.refresh();
+  }
+  $effect(() => { if (page === 'ai' || page === 'money') { app.services.filter((s) => s.connected).map((s) => s.id).join(','); app.loadPro(true); app.do<AccountView | null>('account_status').then((x) => (acct = x ?? null)); } if (page === 'money') { app.do<Sum>('spending').then((x) => (sum = x ?? null)); app.do<Saved>('savings').then((x) => (saved = x ?? null)); } if (page === 'space') { freed = null; app.do<Use>('storage').then((x) => (use = x ?? null)); } });
   async function clean() { cleaning = true; const n = await app.do<number>('clean'); freed = n ?? null; use = (await app.do<Use>('storage')) ?? use; cleaning = false; }
   const tokens = (n: number) => (n < 1e6 ? `${Math.round(n / 1e3)},000` : `${(n / 1e6).toFixed(1)} million`);
   const dollars = (n: number) => money(n) || '$0';
@@ -58,6 +76,19 @@
 {#snippet flips(list: Flip[])}
   {#each list as [k, name, about]}<button class="check" role="switch" aria-checked={!!c[k]} onclick={() => set({ [k]: !c[k] })}><i class="sw" class:on={c[k]}></i><span>{name}<small>{about}</small></span></button>{/each}
 {/snippet}
+{#snippet plancard()}
+  {#if pro}
+    <div class="procard">
+      <div class="phead"><b>PullPatrol Pro · {pro.tier_name}</b>{#if acct}<small class="who">{acct.user.email || acct.user.name}</small>{/if}{#if pro.status !== 'active' && pro.status !== 'canceled'}<small class="bad">{pro.status.replace('_', ' ')}</small>{/if}<span class="grow"></span>{#if acct}<button class="link" onclick={signOut}>Sign out</button>{/if}<button class="link" onclick={openPortal}>Manage subscription</button><button class="link" onclick={() => (app.sheet = 'plans')}>{pro!.tier_key === 'maxx2' ? 'Plans' : 'Upgrade'}</button></div>
+      <div class="pbars">
+        {#each bars(pro) as [name, used, limit]}
+          <div class="pbar" title="{name} limit: {share(used, limit)} used"><small>{name}</small><div class="ptrack"><i class="pfill" class:phot={pct(used, limit) > 85} style="width: {pct(used, limit)}%"></i></div><small>{share(used, limit)} used</small></div>
+        {/each}
+      </div>
+      <div class="phead"><small>{pro.cancel_at_period_end ? 'Cancels' : 'Renews'} {day(pro.period_end)} · {pro.limits.max_parallel} review{pro.limits.max_parallel === 1 ? '' : 's'} + {pro.limits.max_parallel} agent{pro.limits.max_parallel === 1 ? '' : 's'} at once · {pro.limits.max_repos === null ? 'unlimited auto-review repositories' : `${pro.limits.max_repos} auto-review repositor${pro.limits.max_repos === 1 ? 'y' : 'ies'}`} · {pro.limits.devices} computer{pro.limits.devices === 1 ? '' : 's'}</small><span class="grow"></span>{#if pair}<small class="ok">On the other computer: <b>I use Pro on another device</b>, then <b class="mono">{pair}</b> (10 minutes)</small>{/if}<button class="link" onclick={addPair}>Add a device</button></div>
+    </div>
+  {/if}
+{/snippet}
 
 <Sheet label="Settings" {close} width={900} plain>
   <div class="set">
@@ -65,7 +96,7 @@
     <header><h2 class="grow cut">{page === 'repo' ? app.name : pages.find(([id]) => id === page)?.[1]}</h2><button class="icon" aria-label="Close" title="Close (Esc)" onclick={close}><Icon name="close" /></button></header>
     {#key page}<div class="now">
       {#if page === 'ai'}
-        <h3>AI services</h3><FromGhost /><Connect />
+        <h3>AI services</h3><FromGhost /><Connect />{@render plancard()}
         {#if s.ready}
           <h3>Models</h3>
           <div class="line"><span>For everything</span>{@render pick(s.model, (model) => app.prefer({ model }), 'Model')}</div>
@@ -75,8 +106,9 @@
         {/if}
       {:else if page === 'work'}
         {@render flips(work)}
-        <label><span>Reviews at the same time</span><input class="field few" type="number" min="1" max="8" value={c.reviews} onchange={(e) => set({ reviews: +e.currentTarget.value || 1 })} /></label>
-        <label><span>Agents at the same time</span><input class="field few" type="number" min="1" max="8" value={c.agents} onchange={(e) => set({ agents: +e.currentTarget.value || 1 })} /></label>
+        <label><span>Reviews at the same time</span><input class="field few" type="number" min="1" max={workMax} value={Math.min(c.reviews, workMax)} onchange={(e) => set({ reviews: Math.min(Math.max(1, +e.currentTarget.value || 1), workMax) })} /></label>
+        <label><span>Agents at the same time</span><input class="field few" type="number" min="1" max={workMax} value={Math.min(c.agents, workMax)} onchange={(e) => set({ agents: Math.min(Math.max(1, +e.currentTarget.value || 1), workMax) })} /></label>
+        {#if pro}<p class="faint">Your PullPatrol Pro plan runs up to {workMax} review{workMax === 1 ? '' : 's'} and {workMax} agent{workMax === 1 ? '' : 's'} at once.</p>{/if}
         <h3>Language</h3>
         <div class="line"><span>The AI explains things in</span>
           {#if other || (c.language && !languages.includes(c.language))}<input class="field" value={c.language} placeholder="Any language" aria-label="Language" onchange={(e) => { other = false; set({ language: e.currentTarget.value.trim() }); }} />
@@ -95,14 +127,17 @@
         {@render flips(news)}
         <div class="line"><span>Look at GitHub</span><Pick name="Look at GitHub" value={String(c.watch)} items={[[2, 'Every 2 minutes'], [5, 'Every 5 minutes'], [15, 'Every 15 minutes'], [60, 'Every hour'], [0, 'Only when I ask']].map(([n, name]) => ({ id: String(n), name: String(name) }))} change={(n) => set({ watch: +n })} /></div>
       {:else if page === 'money'}
-        <h3>What the AI has cost</h3>
+        {@render plancard()}
+        <h3>What your own services cost</h3>
         {#if sum}
-          <div class="sums"><span><small>Today</small><b>{dollars(sum.today)}</b></span><span><small>This month</small><b>{dollars(sum.month)}</b></span><span><small>Last month</small><b>{dollars(sum.before)}</b></span></div>
-          {#if sum.month > 0}<div class="two">
-            <table><tbody>{#each sum.kinds as [k, n]}<tr><td>{kinds[k] ?? k}</td><td>{dollars(n)}</td></tr>{/each}</tbody></table>
-            <table><tbody>{#each sum.repos.slice(0, 8) as [k, n]}<tr><td class="cut">{k}</td><td>{dollars(n)}</td></tr>{/each}</tbody></table>
-          </div>{/if}
-          <p class="faint">Counted from the prices of the models. With a flat plan you pay less than this says, and models without a known price count as free.</p>
+          {#if sum.today + sum.month + sum.before > 0}
+            <div class="sums"><span><small>Today</small><b>{dollars(sum.today)}</b></span><span><small>This month</small><b>{dollars(sum.month)}</b></span><span><small>Last month</small><b>{dollars(sum.before)}</b></span></div>
+            {#if sum.month > 0}<div class="two">
+              <table><tbody>{#each sum.kinds as [k, n]}<tr><td>{kinds[k] ?? k}</td><td>{dollars(n)}</td></tr>{/each}</tbody></table>
+              <table><tbody>{#each sum.repos.slice(0, 8) as [k, n]}<tr><td class="cut">{k}</td><td>{dollars(n)}</td></tr>{/each}</tbody></table>
+            </div>{/if}
+          {:else}<p class="faint">Nothing yet on your own services. PullPatrol Pro use is part of your plan and is not counted here.</p>{/if}
+          <p class="faint">Only your own API keys and local models are counted. Counted from the bill the service reports; where it reports none, from the prices of the models. Models without a known price count as free.</p>
         {:else}<p class="faint pulse">Adding it up</p>{/if}
         {#if saved}<h3>What it didn't have to cost this month</h3>
           {#if saved.team + saved.same + saved.again}<p><b class="big">{dollars(saved.cost)}</b> <span class="soft">and about {tokens(saved.tokens)} tokens</span></p>
@@ -134,7 +169,7 @@
         {:else}<div class="acts"><button class="btn" disabled={looking} onclick={look}>{looking ? 'Asking GitHub' : 'Look for a new version'}</button>{#if newest}<span class="ok" role="status">This is the newest version.</span>{/if}</div>{/if}
         {@render flips(fresh)}
         {#if c.updates}<label class="every"><span>Minutes between two looks</span><input class="field few" type="number" min="1" max="1440" value={c.update_minutes} onchange={(e) => set({ update_minutes: e.currentTarget.value.trim() ? Math.min(1440, Math.max(1, Math.round(+e.currentTarget.value) || 1)) : 5 }).then(() => { if (e.target) (e.target as HTMLInputElement).value = String(c.update_minutes); })} /></label>{/if}
-        <p class="faint foot">Built on <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/ghost-harness')}>Ghost</button>. Free for noncommercial use and for your own work. <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/PullPatrol')}>Source and licence</button>, <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/PullPatrol/blob/main/THIRD-PARTY.txt')}>what it is made of</button></p>
+        <p class="faint foot">Built on <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/ghost-harness')}>Ghost</button>. Free for personal use. Pro for work. <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/PullPatrol')}>Source and licence</button>, <button class="link" onclick={() => app.link('https://github.com/Gh0st2222/PullPatrol/blob/main/THIRD-PARTY.txt')}>what it is made of</button></p>
       {/if}
     </div>{/key}
   </div>
@@ -155,5 +190,10 @@
   .less { max-width: 420px; }
   .bar { height: 7px; border-radius: 4px; background: var(--press); overflow: hidden; margin: 6px 0 13px; } .bar i { display: block; height: 100%; background: var(--soft); } .bar.over i { background: var(--mid); }
   details { border-top: 1px solid var(--line); } summary { display: flex; gap: 12px; padding: 8px 0; cursor: pointer; list-style: none; } details p { margin: 0 0 6px; } .it { display: flex; justify-content: space-between; gap: 14px; padding: 2px 0 2px 14px; } .it:last-child { padding-bottom: 9px; } .clean { padding: 13px 0 10px; border-top: 1px solid var(--line); }
+  .procard { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 12px 14px; margin: 10px 0 16px; display: flex; flex-direction: column; gap: 8px; }
+  .procard .phead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .procard .pnum b { font-size: 1.25em; } .procard .soft { color: var(--soft); } .procard .who { color: var(--soft); } .procard .link { text-decoration: underline; text-underline-offset: 3px; color: var(--soft); } .procard .link:hover { color: var(--text); }
+  .pbars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; } .pbar small { display: block; color: var(--faint); font-size: 0.9em; }
+  .ptrack { height: 5px; border-radius: 3px; background: var(--press); overflow: hidden; margin: 3px 0; } .pfill { display: block; height: 100%; background: var(--add, #2fd07a); border-radius: 3px; } .phot { background: var(--danger); }
+  @media (max-width: 620px) { .pbars { grid-template-columns: 1fr; } }
   @container cover (max-width: 58em) { .set { grid-template-columns: 11em minmax(0, 1fr); } header { padding-left: 18px; } .now { padding: 6px 18px 22px; } label:not(:has(.few)), .line { flex-wrap: wrap; gap: 5px 14px; } label:not(:has(.few)) > span, .line > span { flex: 1 0 100%; } .line > :global(.field) { flex: 1 1 100%; } .two { grid-template-columns: 1fr; } }
 </style>

@@ -21,7 +21,7 @@ if (!opts.fresh) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [{
 if (opts.settings) writeFileSync(`${home}/settings.json`, JSON.stringify(opts.settings));
 // With options.real the window talks to GitHub itself, through the signed-in `gh`. Only for a repository made for tests.
 if (opts.real) writeFileSync(`${home}/patrol.json`, JSON.stringify({ repos: [], open: '', choices: {} }));
-const env = { ...process.env, PULLPATROL_QUIET: '1', PULLPATROL_HOME: home, PULLPATROL_GH: resolve('tests/fake-gh.cmd'), PULLPATROL_GIT: `file:///${dir}/git`, PULLPATROL_NOTICES: `${dir}/notices.txt`, ...(opts.watch ? { PULLPATROL_WATCH: String(opts.watch) } : {}), PULLPATROL_MEDIA: `http://127.0.0.1:${fake}/media/`, GHOST_BASE_URL: `http://127.0.0.1:${fake}`, GHOST_API_KEY: 'test-key',
+const env = { ...process.env, PULLPATROL_QUIET: '1', PULLPATROL_HOME: home, PULLPATROL_GH: resolve('tests/fake-gh.cmd'), PULLPATROL_GIT: `file:///${dir}/git`, PULLPATROL_NOTICES: `${dir}/notices.txt`, ...(opts.watch ? { PULLPATROL_WATCH: String(opts.watch) } : {}), PULLPATROL_MEDIA: `http://127.0.0.1:${fake}/media/`, GHOST_BASE_URL: `http://127.0.0.1:${fake}`, GHOST_PRO_URL: `http://127.0.0.1:${fake}/pro`, GHOST_API_KEY: 'test-key',
   GIT_AUTHOR_NAME: 'Ann', GIT_AUTHOR_EMAIL: 'ann@example.com', GIT_COMMITTER_NAME: 'Ann', GIT_COMMITTER_EMAIL: 'ann@example.com', WEBVIEW2_USER_DATA_FOLDER: `${dir}/webview`,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-allow-origins=* --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion` };
 const model = spawn('node', ['tests/fake-model.mjs', String(fake)], { env: { ...process.env, FAKE_DELAY: process.env.FAKE_DELAY ?? '3' } });

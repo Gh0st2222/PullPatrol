@@ -1,5 +1,9 @@
 //! The agent: model access, tools, permissions, sessions and undo.
 
+/// Which app this core is built into: "ghost" or "patrol". Chooses the Pro service and the gateway's product name.
+pub const PRODUCT: &str = "patrol";
+
+pub mod account;
 pub mod check;
 pub mod checkpoint;
 pub mod config;
@@ -15,6 +19,7 @@ pub mod mcp;
 pub mod models;
 pub mod notes;
 pub mod perm;
+pub mod pro;
 pub mod provider;
 pub mod road;
 pub mod said;

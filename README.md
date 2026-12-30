@@ -104,9 +104,34 @@ When reviewers comment on the pull request or a check fails, press **Continue**.
   <img alt="An agent has fixed the issue Clock shows 24:00 instead of 00:00. The report says what was wrong, what changed and how it was tested. Below stands which commands really ran." src="docs/pictures/agent-dark.png">
 </picture>
 
+## PullPatrol Pro: three reviewers, a lead, and one bill
+
+PullPatrol stays free with your own key. **PullPatrol Pro** is the same app with the AI included: pick a plan, and it reviews pull requests, triages issues and fixes bugs with no API key to juggle. Usage shows as simple percentages of your limits.
+
+| | **Starter** $20/mo | **Pro** $50/mo · *Most popular* | **Max** $100/mo | **Max X2** $200/mo |
+|---|---|---|---|---|
+| For | Your own projects | Maintainers with a queue | Busy repositories | Heavy queues and the biggest days |
+| AI included / month · approx. | **≈ $110+ worth** | **≈ $290+ worth** | **≈ $590+ worth** | **≈ $1,190+ worth** |
+| In any 5 hours | 10% of the month | 10% of the month | 10% of the month | 10% of the month |
+| In any week | 50% of the month | 50% of the month | 50% of the month | 50% of the month |
+| Models | All | All | All | All |
+| Reviews at once | 1 | 2 | 4 | 8 |
+| Agents at once | 1 | 2 | 4 | 8 |
+| Repositories with auto-review | 3 | 15 | Unlimited | Unlimited |
+| Computers | 1 | 2 | 3 | 5 |
+| Commercial-use licence | ✓ | ✓ | ✓ | ✓ |
+
+- **Plans right in the app.** **Subscribe or sign in** under Settings opens the four plans as cards — the price, what each plan includes, and what it adds to the plan before it (Pro: *2.6× the AI usage of Starter*, 15 repositories with auto-review). Pick one and PullPatrol shows a code and takes you to checkout. Once you are on a plan, **Upgrade** opens the same screen; Stripe's own page confirms upgrades (with the prorated total) and schedules downgrades for the end of the period. Your current plan is marked. **Continue with Google** or **Continue with GitHub** at the top of the plans dialog links the plan to your account instead of one computer: buy once, and every computer where you sign in to that account joins the plan by itself.
+- **Every plan gets every model** (335 at launch, including DeepSeek V4.1 Flash 1214, the default). Plans differ only in how much AI you get and how much can run at once. Pro's 2 reviews + 2 agents at once is the normal setting; Starter halves it, Max and Max X2 go up to 8.
+- **Visible limits, simple percentages.** In any 5 hours up to 10% of your month's AI (20% of a week's share), in any week up to 50%, and each month the full allowance — checked on the gateway before every call, so nothing can overshoot. In the app the plan card (AI page and Costs page) shows three bars — 5 hours, week, month — with the percentage used, and each review on Pro ends with `Included in PullPatrol Pro`. Dollars appear only for services you pay for yourself (Costs → What your own services cost).
+- **One bill through Stripe.** Cancel any time; the plan runs to the end of the period. Payments are non-refundable, like other AI providers, and unused AI does not roll over. Every plan includes a commercial-use licence for one person on the plan's computers.
+- **Or stay free:** OpenCode, Anthropic, OpenAI, Google, Ollama, LM Studio and any compatible server keep working, with or without Pro.
+
+[Plans, limits, privacy and how connecting works](docs/PRO.md) · [Pricing page and checkout](https://pro.gh0sting.dev/) (the Pro gateway address; your PullPatrol shows it too).
+
 ## Start
 
-You need Windows 10 or 11, [Git](https://git-scm.com/downloads/win), [GitHub CLI](https://cli.github.com), and a key for an AI service, or models on your own computer with Ollama or LM Studio. Get the installer from the [latest release](https://github.com/Gh0st2222/PullPatrol/releases/latest), or [build it yourself](docs/BUILDING.md). The installer isn't signed, so Windows may warn you: choose **More info** and **Run anyway**. The first screen helps with the rest.
+You need Windows 10 or 11, [Git](https://git-scm.com/downloads/win), [GitHub CLI](https://cli.github.com), and either a key for an AI service, models on your own computer with Ollama or LM Studio, or a [PullPatrol Pro](docs/PRO.md) plan with the AI included. Get the installer from the [latest release](https://github.com/Gh0st2222/PullPatrol/releases/latest), or [build it yourself](docs/BUILDING.md). The installer isn't signed, so Windows may warn you: choose **More info** and **Run anyway**. The first screen helps with the rest.
 
 PullPatrol tells you when a new version is out, shows what is new, and installs it with one click. The installer brings two builds, one of them for processors with AVX2, and picks the one that suits your computer.
 
@@ -125,13 +150,13 @@ There is also `patrol` for the terminal, for example `patrol review owner/repo#1
 
 ## What you should know
 
-- **What the AI service sees.** Changes, the files the reviewers open, descriptions, comments and pictures go to the service you chose. PullPatrol has no server of its own and collects nothing. Names and prices of models come from models.dev, and agents may look things up on the web.
+- **What the AI service sees.** Changes, the files the reviewers open, descriptions, comments and pictures go to the service you chose. With PullPatrol Pro they pass through the Pro gateway on their way to the AI provider; it keeps usage in dollars (model, tokens, cost, time) and never stores or logs prompts, diffs or answers. Without Pro, PullPatrol has no server of its own and collects nothing. Names and prices of models come from models.dev, and agents may look things up on the web.
 - **Your GitHub account.** PullPatrol works through `gh` and never sees your token.
 - **What a team sees.** The reviews of the repositories you share, what you are reviewing, which issues your agents have, and what you hand over. Not what it cost, your drafts, or your instructions for the AI. Whoever is in the team can write to its repository, so invite only people you trust, and remember that a shared review of a private repository can be read by the whole team.
 - **Reviews run nothing.** Reviewers only read. They have no terminal, no network and no way to post.
 - **Agents do run code.** To test a fix, an agent runs commands from the repository on your computer, with your rights. That isn't a sandbox. Risky commands ask first, and you can have every command ask. If you trust one agent, a click lets it go on without asking, except where a command could erase a drive or show a secret to the AI. Once an agent has seen something secret, it asks before it contacts a website, until you allow that for good.
 - **Checks run code too.** Starting the checks of a pull request runs its code on the project's build servers. GitHub asks for a maintainer's yes for a reason, so look at a stranger's change first. PullPatrol only starts the version you were shown.
-- **Costs.** Settings show what the AI has cost, by day, month and repository, and you can set a limit per month.
+- **Costs.** Settings show what the AI has cost, by day, month and repository, and you can set a limit per month. That page counts your own API keys and local models only; with PullPatrol Pro the plan card there shows how much of each AI limit is used as a percentage, and Pro turns are not counted as money.
 - **Space on your drive.** Repositories are copied without their old file versions, and copies you haven't used for long go when a limit is reached. Settings show what takes how much, and a button cleans up. When you uninstall, tick **Delete the application data** and nothing stays.
 - **Updates.** PullPatrol asks GitHub for a new version when it starts and every 5 minutes. You can choose how often, or switch it off. Nothing is installed without your click, and a download that isn't exactly the file GitHub describes is thrown away.
 - **An AI can be wrong.** Three green lamps are advice, not a guarantee.
@@ -140,4 +165,4 @@ It can't change someone else's pull request, and it only knows GitHub and Window
 
 ## Licence
 
-[PolyForm Noncommercial 1.0.0, plus permission to use it at work](LICENSE.md), the same as [Ghost](https://github.com/Gh0st2222/ghost-harness), whose agent engine it is built on. Free for noncommercial use, for your job and for paid work for clients. [Selling PullPatrol itself](COMMERCIAL.md) needs an agreement. [Contributions](CONTRIBUTING.md) are welcome.
+**Free for personal use. Pro for work.** The [PullPatrol Source Licence 1.0](LICENSE.md) — the same terms as [Ghost](https://github.com/Gh0st2222/ghost-harness), whose agent engine PullPatrol is built on — lets you read, change, run and share PullPatrol for personal, educational and evaluation use. Use at work, for a business or for clients needs any [PullPatrol Pro](docs/PRO.md) plan (one per person, covering the plan's computers) or a written commercial licence. [Selling PullPatrol itself](COMMERCIAL.md) or offering it as a hosted service needs an agreement. [Contributions](CONTRIBUTING.md) are welcome.

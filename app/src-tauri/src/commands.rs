@@ -35,7 +35,9 @@ fn slug(s: &str) -> Res<Slug> {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, ready, quit, running, update_check, update_get, update_run, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
-        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, idle_checks, start_checks, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media
+        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, idle_checks, start_checks, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media,
+        pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
+        account_status, account_start, account_poll, account_checkout, account_logout
     ]
 }
 
@@ -377,6 +379,110 @@ async fn discard(app: State<'_, App>, id: String) -> Res<()> {
     app.patrol.discard(&id).await.map_err(e)
 }
 
+// ---- Pro subscription (PullPatrol Pro)
+
+/// Starts linking this computer to a PullPatrol Pro plan. The interface opens `verification_uri` and shows `user_code`.
+#[tauri::command]
+async fn pro_begin(app: State<'_, App>) -> Res<patrol_core::ghost_core::pro::DeviceStart> {
+    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Computer".into());
+    app.patrol.engine.pro_begin(&name).await.map_err(e)
+}
+
+/// One poll of the device flow: `None` while waiting, the tier's name once linked and connected.
+#[tauri::command]
+async fn pro_poll(app: State<'_, App>, code: String) -> Res<Option<String>> {
+    let tier = app.patrol.engine.pro_poll(&code).await.map_err(e)?;
+    if tier.is_some() {
+        app.patrol.sync_pro_limits();
+    }
+    Ok(tier)
+}
+
+/// A code to show on this computer so another one can join the same plan.
+#[tauri::command]
+async fn pro_pair_begin(app: State<'_, App>) -> Res<patrol_core::ghost_core::pro::PairStart> {
+    app.patrol.engine.pro_pair_begin().await.map_err(e)
+}
+
+/// Joins the plan of another computer with the code it shows.
+#[tauri::command]
+async fn pro_pair_redeem(app: State<'_, App>, code: String) -> Res<()> {
+    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Computer".into());
+    app.patrol.engine.pro_pair_redeem(&code, &name).await.map_err(e)?;
+    app.patrol.sync_pro_limits();
+    Ok(())
+}
+
+/// The plan and its usage. Cached for 30 seconds unless `force` is set; the last known copy offline. Applies its parallel limits.
+#[tauri::command]
+async fn pro_status(app: State<'_, App>, force: Option<bool>) -> Res<Option<patrol_core::ghost_core::pro::ProMe>> {
+    let me = app.patrol.engine.pro_status(30_000, force.unwrap_or(false)).await;
+    if me.is_some() {
+        app.patrol.sync_pro_limits();
+    }
+    Ok(me)
+}
+
+/// The plans (prices, limits, taglines) for the in-app plans dialog.
+#[tauri::command]
+async fn pro_plans(app: State<'_, App>) -> Res<patrol_core::ghost_core::pro::PlanList> {
+    app.patrol.engine.pro_plans().await.map_err(e)
+}
+
+/// The billing portal's address (Manage subscription). With `tier`, the portal opens on a change to that plan.
+#[tauri::command]
+async fn pro_portal(app: State<'_, App>, tier: Option<String>) -> Res<String> {
+    app.patrol.engine.pro_portal(tier.as_deref()).await.map_err(e)
+}
+
+/// Revokes this computer's token on the gateway and signs it out here.
+#[tauri::command]
+async fn pro_revoke(app: State<'_, App>) -> Res<()> {
+    app.patrol.engine.pro_revoke().await.map_err(e)
+}
+
+/// Signs this computer out of Pro; the subscription keeps running until cancelled in the portal.
+#[tauri::command]
+async fn pro_disconnect(app: State<'_, App>) -> Res<()> {
+    app.patrol.engine.pro_disconnect().await.map_err(e)
+}
+
+// ---- Pro account (Continue with Google / GitHub)
+
+/// The signed-in account and its plans; None while signed out. Links this computer to the plan when the account has one.
+#[tauri::command]
+async fn account_status(app: State<'_, App>) -> Res<Option<patrol_core::ghost_core::account::AccountView>> {
+    let view = app.patrol.engine.account_status().await.map_err(e)?;
+    app.patrol.sync_pro_limits();
+    Ok(view)
+}
+
+/// Starts "Continue with Google / GitHub": the interface opens `url` in the browser and polls `account_poll`.
+#[tauri::command]
+async fn account_start(app: State<'_, App>, provider: String) -> Res<patrol_core::ghost_core::account::AuthStart> {
+    app.patrol.engine.account_start(&provider).await.map_err(e)
+}
+
+/// One poll of the sign-in: pending, signed in with the account and its plans, or why it failed.
+#[tauri::command]
+async fn account_poll(app: State<'_, App>, code: String) -> Res<patrol_core::ghost_core::account::AccountPoll> {
+    let poll = app.patrol.engine.account_poll(&code).await;
+    app.patrol.sync_pro_limits();
+    Ok(poll)
+}
+
+/// Buys a plan for the signed-in account: the checkout page to open in the browser.
+#[tauri::command]
+async fn account_checkout(app: State<'_, App>, tier: String) -> Res<String> {
+    app.patrol.engine.account_checkout(&tier).await.map_err(e)
+}
+
+/// Signs out of the account and stops using its plan on this computer.
+#[tauri::command]
+async fn account_logout(app: State<'_, App>) -> Res<()> {
+    app.patrol.engine.account_logout().await.map_err(e)
+}
+
 // ---- settings
 
 #[tauri::command]
@@ -453,6 +559,10 @@ async fn take_from_ghost(app: State<'_, App>, id: String) -> Res<String> {
 async fn open_link(app: AppHandle, url: String) -> Res<()> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("Only web addresses are opened.".into());
+    }
+    // The window tests click the same buttons; they must not open a browser on the desktop.
+    if std::env::var_os("PULLPATROL_QUIET").is_some() {
+        return Ok(());
     }
     app.opener().open_url(url, None::<&str>).map_err(e)
 }

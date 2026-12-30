@@ -104,7 +104,7 @@
   <p class="soft note"><b>{many(r.unread.length, 'file')} not read by a reviewer:</b> {r.unread.slice(0, 6).join(', ')}{r.unread.length > 6 ? ` and ${r.unread.length - 6} more` : ''}</p>
 {/if}
 {#if r.state === 'done'}
-  <p class="faint foot">Reviewed {ago(r.finished)} by {model(r.model)} in {took(r.started, r.finished)}{money(r.usage.cost) ? `, for ${money(r.usage.cost)}` : ''}. {r.rules.length ? `It followed ${r.rules.map((x) => x.path).join(', ')}.` : 'This repository has no written rules.'}</p>
+  <p class="faint foot">Reviewed {ago(r.finished)} by {model(r.model)} in {took(r.started, r.finished)}{#if r.model.startsWith('patrolpro:')} · Included in PullPatrol Pro{:else if money(r.usage.cost)}{`, for ${money(r.usage.cost)}`}{/if}. {r.rules.length ? `It followed ${r.rules.map((x) => x.path).join(', ')}.` : 'This repository has no written rules.'}</p>
 {/if}
 
 <style>
