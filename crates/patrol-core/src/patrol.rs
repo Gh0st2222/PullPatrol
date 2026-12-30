@@ -126,6 +126,8 @@ pub struct Patrol {
     cleaning: tokio::sync::Mutex<()>,
     update: Mutex<Option<Update>>,
     updating: tokio::sync::Mutex<()>,
+    /// A GitHub sign-in started from the welcome window: the one-time code GitHub gave, until it is confirmed.
+    device: Mutex<Option<gh::DeviceStart>>,
     sink: Sink,
 }
 
@@ -223,6 +225,7 @@ impl Patrol {
             cleaning: Default::default(),
             update: Default::default(),
             updating: Default::default(),
+            device: Default::default(),
             sink,
         })
     }
@@ -619,6 +622,37 @@ impl Patrol {
     }
 
     // ---- the Pro account, signed in with the GitHub login PullPatrol already uses
+
+    /// Starts GitHub's own sign-in without a terminal: GitHub gives a one-time code the window shows, the browser
+    /// opens github.com, and `device_poll` asks GitHub until it is confirmed. PullPatrol never sees a password.
+    pub async fn device_begin(&self) -> anyhow::Result<gh::DeviceStart> {
+        let started = gh::device_start().await?;
+        *self.device.lock().unwrap() = Some(started.clone());
+        Ok(started)
+    }
+
+    /// One poll of the sign-in started by `device_begin`. Once GitHub confirms it, the token goes straight to `gh`
+    /// (and to git's credential helper), so every gh call works at once — no terminal was opened.
+    pub async fn device_poll(&self) -> gh::SignInPoll {
+        let code = self.device.lock().unwrap().as_ref().map(|d| d.device_code.clone());
+        let Some(code) = code else {
+            return gh::SignInPoll::Failed { message: "No sign-in is waiting. Press Sign in to start one.".into() };
+        };
+        match gh::device_poll(&code).await {
+            Ok(token) => {
+                self.device.lock().unwrap().take();
+                match gh::store_login(&token).await {
+                    Ok(()) => gh::SignInPoll::Done,
+                    Err(e) => gh::SignInPoll::Failed { message: format!("{e:#}") },
+                }
+            }
+            Err(stop @ (gh::SignInPoll::Denied | gh::SignInPoll::Expired)) => {
+                self.device.lock().unwrap().take();
+                stop
+            }
+            Err(other) => other,
+        }
+    }
 
     /// Signs the Pro account in with the GitHub account `gh` is already logged in with — the same login PullPatrol
     /// needs for everything else, so there is no second GitHub sign-in and no browser. None when there is no GitHub

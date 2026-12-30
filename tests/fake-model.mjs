@@ -233,8 +233,32 @@ function pro(req, res, chat) {
   });
 }
 
+// ---- GitHub's OAuth device sign-in, stand-in under /github. The app reaches it through PULLPATROL_GITHUB.
+let dev = { code: '', polls: 0 };
+function githubDevice(req, res) {
+  const path = req.url.slice(7); // after '/github'
+  let body = '';
+  req.on('data', (d) => (body += d)).on('end', () => {
+    const q = new URLSearchParams(body);
+    const send = (status, obj) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(obj));
+    if (req.method === 'POST' && path === '/login/device/code') {
+      // The public OAuth app `gh auth login` uses, with the scopes that make gh and git work.
+      if (q.get('client_id') !== '178c6fc778ccc68e1d6a' || !(q.get('scope') ?? '').includes('repo')) return send(400, { error: 'incorrect_client_credentials', error_description: 'The client_id and/or client_secret passed are incorrect.' });
+      dev = { code: 'ghd_fake_1', polls: 0 };
+      return send(200, { device_code: dev.code, user_code: 'ABCD-EFGH', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 2 });
+    }
+    if (req.method === 'POST' && path === '/login/oauth/access_token') {
+      if (q.get('device_code') !== dev.code) return send(200, { error: 'incorrect_device_code', error_description: 'The device code is not right.' });
+      if (++dev.polls < 2) return send(200, { error: 'authorization_pending', error_description: 'The authorization request is still pending.' });
+      return send(200, { access_token: 'gho_fake_github_token', token_type: 'bearer', scope: 'repo,read:org,gist' });
+    }
+    send(404, { error: 'not_found' });
+  });
+}
+
 function chatHandler(req, res) {
   if (req.url.startsWith('/pro/')) return pro(req, res, chatHandler);
+  if (req.url.startsWith('/github/')) return githubDevice(req, res);
   const media = /^\/media\/([\w.-]+)$/.exec(req.url)?.[1];
   if (media) {
     if (media.startsWith('face-')) { // A plain coloured square, different for each name.

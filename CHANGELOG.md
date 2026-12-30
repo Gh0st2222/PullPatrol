@@ -3,8 +3,9 @@
 ## 0.3.5
 
 - **One GitHub login.** The GitHub sign-in PullPatrol uses for repositories and the PullPatrol Pro account are the same login: when GitHub is already signed in, the account links by itself — no browser and no second sign-in. Finishing a GitHub sign-in on the Welcome page links the account at once.
+- **Sign in with GitHub without a terminal.** On the first screen, **Sign in with GitHub** shows GitHub's one-time code right in the window and opens GitHub in your browser. The moment you allow it there, PullPatrol stores the login for `gh` and git by itself and the page moves on — no cmd window, and no waiting or retrying.
 - **Sign out really signs out.** Sign out ends the Pro session, frees this computer's place in the plan, signs GitHub out too, and returns to the Welcome page — the repositories and reviews of that account leave the window. Signing in to GitHub again brings them back; a different GitHub account starts with nothing of the one before.
-- **Your account at the bottom of the rail.** Profile picture (from GitHub or Google), username and e-mail, with a Sign out button; the plan card and the plans sheet show the same picture and name. A small line at the top of the window tells about PullPatrol Pro and opens the plans.
+- **Your account at the bottom of the rail.** Profile picture (from GitHub or Google), username and e-mail, with a Sign out button; the plan card and the plans sheet show the same picture and name. A line at the top of the window tells about PullPatrol Pro and opens the plans; it stays there until a plan is connected and cannot be closed.
 - **DeepSeek V4.1 Flash 1214 only.** PullPatrol Pro serves that one model on every plan, and the plans, docs and pricing page say so plainly.
 - The plans sheet no longer flashes the signed-out strip while it loads, and the title bar no longer repeats the GitHub login.
 - The "You use … in Ghost" hints in the AI service step come from what Ghost really has connected: OpenCode Go and pay as you go share one key, and pay as you go no longer appears as used when Ghost only uses Go.

@@ -25,10 +25,6 @@
 
   onMount(() => { matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => app.dress()); app.start().finally(() => requestAnimationFrame(() => invoke('ready'))); });
 
-  /** The little line that tells people PullPatrol Pro exists; put away for good with its ×. */
-  let promo = $state(localStorage.promo !== 'off');
-  function hidePromo() { promo = false; localStorage.promo = 'off'; }
-
   /** The inbox shows what was chosen there with the same views. */
   const shows = $derived(app.view !== 'inbox' ? app.view : !app.need ? '' : app.need.kind === 'work' ? 'agents' : app.need.kind === 'issue' ? 'issues' : 'pulls');
 
@@ -75,12 +71,11 @@
         <Rail />
         <List />
         <section class="detail" aria-label="Details">
-          {#if promo && !app.pro}
+          {#if !app.pro}
             <div class="promo" aria-label="PullPatrol Pro">
               <span class="spark" aria-hidden="true"><Icon name="bolt" size={14} /></span>
               <span class="copy"><b>PullPatrol Pro</b> — DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20.</span>
               <button class="btn main small" onclick={() => (app.sheet = 'plans')}>See plans</button>
-              <button class="icon" aria-label="Hide this" title="Hide" onclick={hidePromo}><Icon name="close" size={12} /></button>
             </div>
           {/if}
           <button class="to-list" onclick={() => app.leave()}><Icon name="left" size={14} />Back to the list</button>
@@ -115,7 +110,6 @@
   .promo .copy { flex: 1; min-width: 0; color: var(--soft); font-size: 0.93em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .promo .copy b { color: var(--text); font-weight: 600; }
   .promo .btn { height: 28px; padding: 0 11px; }
-  .promo .icon { width: 26px; height: 26px; }
   .toast { position: fixed; z-index: 80; left: 50%; top: 8px; transform: translateX(-50%); max-width: min(560px, calc(100vw - 400px)); display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 15px; background: var(--float); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow); overflow-wrap: anywhere; }
   .toast.bad { border-color: var(--bad); color: var(--text); }
   @container shell (max-width: 77em) { main { grid-template-columns: 56px minmax(18.5em, 23em) minmax(0, 1fr); } }

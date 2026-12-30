@@ -16,6 +16,8 @@ const save = () => writeFileSync(`${home}/gh.json`, JSON.stringify(w));
 // The login `gh` keeps: `auth token` hands the token out while there is one, and `auth logout` removes it and signs out.
 if (args[0] === 'auth') {
   if (args[1] === 'token') { if (w.signedOut || !w.token) no('You are not logged into any GitHub hosts. To log in, run: gh auth login'); say(w.token + '\n'); process.exit(0); }
+  if (args[1] === 'login') { if (!args.includes('--with-token')) no('interactive login is not supported by the stand-in'); const t = readFileSync(0, 'utf8').trim(); if (!t) no('no token on standard input'); w.token = t; delete w.signedOut; save(); console.error('✓ Logged in as ' + w.viewer); process.exit(0); }
+  if (args[1] === 'setup-git') { say(''); process.exit(0); }
   if (args[1] === 'logout') { if (w.signedOut) no('not logged in to github.com'); delete w.token; w.signedOut = true; save(); console.error('Logged out of github.com'); process.exit(0); }
   no('unknown: ' + args.join(' '));
 }

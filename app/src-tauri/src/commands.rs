@@ -34,7 +34,7 @@ fn slug(s: &str) -> Res<Slug> {
 
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-        boot, ready, quit, running, update_check, update_get, update_run, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
+        boot, ready, quit, running, update_check, update_get, update_run, account, sign_in_start, sign_in_poll, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
         send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, idle_checks, start_checks, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media,
         pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
         account_status, account_start, account_poll, account_checkout, account_logout, account_github, account_avatar
@@ -117,10 +117,16 @@ async fn account(app: State<'_, App>) -> Res<Account> {
     }
     Ok(a)
 }
-/// Opens a terminal with GitHub's own sign-in. PullPatrol never sees the password or the token.
+/// Starts GitHub's own sign-in without a terminal: GitHub returns a one-time code the window shows and the browser
+/// opens github.com. PullPatrol never sees the password.
 #[tauri::command]
-async fn sign_in() -> Res<()> {
-    std::process::Command::new("cmd").args(["/c", "start", "Sign in to GitHub", "cmd", "/k", "gh auth login --hostname github.com --git-protocol https --web && echo. && echo Done. You can close this window."]).spawn().map(|_| ()).map_err(e)
+async fn sign_in_start(app: State<'_, App>) -> Res<patrol_core::gh::DeviceStart> {
+    app.patrol.device_begin().await.map_err(e)
+}
+/// One poll of the sign-in started by `sign_in_start`. When GitHub confirms it, the login is stored for `gh` and git.
+#[tauri::command]
+async fn sign_in_poll(app: State<'_, App>) -> Res<patrol_core::gh::SignInPoll> {
+    Ok(app.patrol.device_poll().await)
 }
 #[tauri::command]
 async fn my_repos() -> Res<Vec<Value>> {

@@ -4,6 +4,7 @@ use crate::proc::{gh_exe, run, LONG, QUICK};
 use anyhow::{anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 /// "owner/name", checked, because it becomes part of paths and addresses.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
@@ -314,6 +315,94 @@ pub(crate) async fn auth_token() -> Option<String> {
     }
     let t = String::from_utf8_lossy(&r.out).trim().to_string();
     (!t.is_empty() && !t.contains(char::is_whitespace)).then_some(t)
+}
+
+// ---- signing in to GitHub from the window, without a terminal (OAuth device flow)
+
+/// GitHub CLI's own OAuth app (a public client id — the same one `gh auth login` uses), with the same scopes, so the
+/// token works for every `gh` call and for git exactly like a login made in a terminal would.
+const GITHUB_CLIENT: &str = "178c6fc778ccc68e1d6a";
+const GITHUB_SCOPES: &str = "repo read:org gist";
+
+/// Where GitHub is. `PULLPATROL_GITHUB` points tests at their stand-in.
+fn github() -> String {
+    std::env::var("PULLPATROL_GITHUB").ok().map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "https://github.com".into())
+}
+
+fn http_client() -> &'static reqwest::Client {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    HTTP.get_or_init(reqwest::Client::new)
+}
+
+/// A GitHub sign-in started by the window: the code the user types on GitHub and what the app keeps asking about.
+#[derive(Clone, Debug, Serialize)]
+pub struct DeviceStart {
+    /// The one-time code to show, like "ABCD-1234".
+    pub user_code: String,
+    /// Where it is typed: https://github.com/login/device
+    pub verification_uri: String,
+    /// Seconds between two polls.
+    pub interval: u64,
+    /// How long the code lives, in seconds.
+    pub expires_in: u64,
+    #[serde(skip)]
+    pub device_code: String,
+}
+
+/// How a sign-in is going, as the window is told.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SignInPoll {
+    Pending,
+    SlowDown,
+    Done,
+    Denied,
+    Expired,
+    Failed { message: String },
+}
+
+/// Asks GitHub for a one-time code. The user types it on github.com in the browser; nothing is stored in `gh` yet.
+pub async fn device_start() -> anyhow::Result<DeviceStart> {
+    let http = http_client();
+    let r = http.post(format!("{}/login/device/code", github())).header("Accept", "application/json").form(&[("client_id", GITHUB_CLIENT), ("scope", GITHUB_SCOPES)]).send().await.map_err(|e| anyhow!("GitHub could not be reached: {e}"))?;
+    let v: Value = r.json().await.unwrap_or_default();
+    let code = s(&v["device_code"]);
+    if code.is_empty() {
+        let why = v["error_description"].as_str().or(v["error"].as_str()).unwrap_or("no answer");
+        bail!("GitHub did not start a sign-in: {why}");
+    }
+    Ok(DeviceStart { user_code: s(&v["user_code"]), verification_uri: s(&v["verification_uri"]), interval: n(&v["interval"]).clamp(1, 60), expires_in: n(&v["expires_in"]).max(60), device_code: code })
+}
+
+/// One poll of the sign-in. `Ok(token)` once the user allowed it on GitHub; otherwise what to tell the window.
+pub async fn device_poll(device_code: &str) -> Result<String, SignInPoll> {
+    let http = http_client();
+    let r = http.post(format!("{}/login/oauth/access_token", github())).header("Accept", "application/json").form(&[("client_id", GITHUB_CLIENT), ("device_code", device_code), ("grant_type", "urn:ietf:params:oauth:grant-type:device_code")]).send().await.map_err(|e| SignInPoll::Failed { message: format!("GitHub is not reachable right now: {e}") })?;
+    let v: Value = r.json().await.unwrap_or_default();
+    let token = s(&v["access_token"]);
+    if !token.is_empty() {
+        return Ok(token);
+    }
+    Err(match s(&v["error"]).as_str() {
+        "authorization_pending" => SignInPoll::Pending,
+        "slow_down" => SignInPoll::SlowDown,
+        "access_denied" => SignInPoll::Denied,
+        "expired_token" => SignInPoll::Expired,
+        other => SignInPoll::Failed { message: v["error_description"].as_str().map(String::from).unwrap_or_else(|| if other.is_empty() { "GitHub sent no answer.".into() } else { format!("GitHub said: {other}") }) },
+    })
+}
+
+/// Hands the token to `gh` the way a login in a terminal would (stored for this computer's gh config) and makes
+/// sure git's credential helper answers with it. Nothing of the token is printed or logged.
+pub async fn store_login(token: &str) -> anyhow::Result<()> {
+    let gh = gh_exe();
+    let r = run(&gh, None, &["auth", "login", "--hostname", "github.com", "--with-token"], Some(token.as_bytes()), QUICK).await?;
+    if !r.ok {
+        bail!("gh didn't accept the GitHub login: {}", ghost_core::util::clip(r.err.trim(), 300));
+    }
+    // Best effort: gh's own git credential helper is what pushes and clones use.
+    let _ = run(&gh, None, &["auth", "setup-git", "--hostname", "github.com"], None, QUICK).await;
+    Ok(())
 }
 
 /// Who is signed in, or why nobody is.
