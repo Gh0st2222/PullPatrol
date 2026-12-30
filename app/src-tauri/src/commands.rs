@@ -37,7 +37,7 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         boot, ready, quit, running, update_check, update_get, update_run, account, sign_in, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
         send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, idle_checks, start_checks, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media,
         pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
-        account_status, account_start, account_poll, account_checkout, account_logout
+        account_status, account_start, account_poll, account_checkout, account_logout, account_github, account_avatar
     ]
 }
 
@@ -49,13 +49,19 @@ fn settings(p: &Patrol) -> Value {
 #[tauri::command]
 async fn boot(app: State<'_, App>) -> Res<Value> {
     let (p, book) = (&app.patrol, app.patrol.book());
-    // Whoever was signed in the last time gets the window at once. Whether that is still so is asked afterwards.
+    // Whoever was signed in the last time gets the window at once — but only while `gh` really keeps a login here:
+    // after Sign out there is none, and the window opens straight on the greeting page.
     let known = book.repos.iter().find(|r| r.name == book.open).or(book.repos.first()).map(|r| r.viewer.clone()).filter(|v| !v.is_empty());
-    let account = match known.clone() {
-        Some(user) => Account { git: true, gh: true, user: Some(user), trouble: None },
-        None => gh::account().await,
+    let (account, guess) = match known {
+        Some(user) if gh::has_login().await => (Account { git: true, gh: true, user: Some(user), trouble: None }, true),
+        _ => (gh::account().await, false),
     };
-    Ok(json!({"account": account, "guess": known.is_some(), "update": p.update(), "fast": cfg!(target_feature = "avx2"), "book": p.book(), "settings": settings(p), "works": p.works(), "drafts": p.drafts(), "queue": p.queue(), "teams": p.teams(), "version": env!("CARGO_PKG_VERSION"), "home": patrol_core::ghost_core::util::home()}))
+    // Somebody else is signed in to GitHub than the repositories here belong to: what the old account left goes.
+    if let Some(user) = account.user.as_deref() {
+        p.claim_login(user);
+    }
+    let book = p.book();
+    Ok(json!({"account": account, "guess": guess, "update": p.update(), "fast": cfg!(target_feature = "avx2"), "book": book, "settings": settings(p), "works": p.works(), "drafts": p.drafts(), "queue": p.queue(), "teams": p.teams(), "version": env!("CARGO_PKG_VERSION"), "home": patrol_core::ghost_core::util::home()}))
 }
 
 /// The window stays hidden until the interface has drawn itself, so it never flashes white.
@@ -104,8 +110,12 @@ async fn update_run(app: AppHandle) -> Res<()> {
 // ---- GitHub
 
 #[tauri::command]
-async fn account() -> Res<Account> {
-    Ok(gh::account().await)
+async fn account(app: State<'_, App>) -> Res<Account> {
+    let a = gh::account().await;
+    if let Some(user) = a.user.as_deref() {
+        app.patrol.claim_login(user);
+    }
+    Ok(a)
 }
 /// Opens a terminal with GitHub's own sign-in. PullPatrol never sees the password or the token.
 #[tauri::command]
@@ -429,7 +439,7 @@ async fn pro_plans(app: State<'_, App>) -> Res<patrol_core::ghost_core::pro::Pla
     app.patrol.engine.pro_plans().await.map_err(e)
 }
 
-/// The billing portal's address (Manage subscription). With `tier`, the portal opens on a change to that plan.
+/// The billing portal's address (Manage subscription). `tier` is the plan the customer picked in the plans dialog.
 #[tauri::command]
 async fn pro_portal(app: State<'_, App>, tier: Option<String>) -> Res<String> {
     app.patrol.engine.pro_portal(tier.as_deref()).await.map_err(e)
@@ -477,10 +487,30 @@ async fn account_checkout(app: State<'_, App>, tier: String) -> Res<String> {
     app.patrol.engine.account_checkout(&tier).await.map_err(e)
 }
 
-/// Signs out of the account and stops using its plan on this computer.
+/// Signs out of the account and stops using its plan on this computer. One login, one sign-out: GitHub goes too.
 #[tauri::command]
 async fn account_logout(app: State<'_, App>) -> Res<()> {
-    app.patrol.engine.account_logout().await.map_err(e)
+    let r = app.patrol.engine.account_logout().await.map_err(e);
+    // The GitHub login PullPatrol uses is the same login as the account: signing out leaves nothing behind.
+    let _ = gh::sign_out().await;
+    r
+}
+
+/// Signs the Pro account in with the GitHub login PullPatrol already uses — no browser, no second GitHub sign-in.
+/// Called quietly when the app starts and when the GitHub sign-in is done.
+#[tauri::command]
+async fn account_github(app: State<'_, App>) -> Res<Option<patrol_core::ghost_core::account::AccountView>> {
+    let view = app.patrol.connect_github_account().await;
+    if view.is_some() {
+        app.patrol.sync_pro_limits();
+    }
+    Ok(view)
+}
+
+/// The account's picture as a `data:` address the interface can show; None when it can't be fetched.
+#[tauri::command]
+async fn account_avatar(app: State<'_, App>, url: String) -> Res<Option<String>> {
+    Ok(app.patrol.engine.account_avatar(&url).await)
 }
 
 // ---- settings

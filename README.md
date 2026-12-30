@@ -114,17 +114,17 @@ PullPatrol stays free with your own key. **PullPatrol Pro** is the same app with
 | AI included / month · approx. | **≈ $110+ worth** | **≈ $290+ worth** | **≈ $590+ worth** | **≈ $1,190+ worth** |
 | In any 5 hours | 10% of the month | 10% of the month | 10% of the month | 10% of the month |
 | In any week | 50% of the month | 50% of the month | 50% of the month | 50% of the month |
-| Models | All | All | All | All |
+| Model | DeepSeek V4.1 Flash 1214 | Same | Same | Same |
 | Reviews at once | 1 | 2 | 4 | 8 |
 | Agents at once | 1 | 2 | 4 | 8 |
 | Repositories with auto-review | 3 | 15 | Unlimited | Unlimited |
 | Computers | 1 | 2 | 3 | 5 |
 | Commercial-use licence | ✓ | ✓ | ✓ | ✓ |
 
-- **Plans right in the app.** **Subscribe or sign in** under Settings opens the four plans as cards — the price, what each plan includes, and what it adds to the plan before it (Pro: *2.6× the AI usage of Starter*, 15 repositories with auto-review). Pick one and PullPatrol shows a code and takes you to checkout. Once you are on a plan, **Upgrade** opens the same screen; Stripe's own page confirms upgrades (with the prorated total) and schedules downgrades for the end of the period. Your current plan is marked. **Continue with Google** or **Continue with GitHub** at the top of the plans dialog links the plan to your account instead of one computer: buy once, and every computer where you sign in to that account joins the plan by itself.
-- **Every plan gets every model** (335 at launch, including DeepSeek V4.1 Flash 1214, the default). Plans differ only in how much AI you get and how much can run at once. Pro's 2 reviews + 2 agents at once is the normal setting; Starter halves it, Max and Max X2 go up to 8.
+- **Plans right in the app.** **Subscribe or sign in** under Settings opens the four plans as cards — the price, what each plan includes, and what it adds to the plan before it (Pro: *2.6× the AI usage of Starter*, 15 repositories with auto-review). Pick one and PullPatrol shows a code and takes you to checkout. Once you are on a plan, **Upgrade** opens the same screen: pick the plan you want and the billing portal opens in your browser — a higher plan applies at once, and a lower plan takes effect at the end of the period you already paid for. Your current plan is marked. **Continue with Google** or **Continue with GitHub** at the top of the plans dialog links the plan to your account instead of one computer: buy once, and every computer where you sign in to that account joins the plan by itself.
+- **Every plan gets DeepSeek V4.1 Flash 1214**, the same model on every plan. Plans differ only in how much AI you get and how much can run at once. Pro's 2 reviews + 2 agents at once is the normal setting; Starter halves it, Max and Max X2 go up to 8.
 - **Visible limits, simple percentages.** In any 5 hours up to 10% of your month's AI (20% of a week's share), in any week up to 50%, and each month the full allowance — checked on the gateway before every call, so nothing can overshoot. In the app the plan card (AI page and Costs page) shows three bars — 5 hours, week, month — with the percentage used, and each review on Pro ends with `Included in PullPatrol Pro`. Dollars appear only for services you pay for yourself (Costs → What your own services cost).
-- **One bill through Stripe.** Cancel any time; the plan runs to the end of the period. Payments are non-refundable, like other AI providers, and unused AI does not roll over. Every plan includes a commercial-use licence for one person on the plan's computers.
+- **One bill.** Cancel any time; the plan runs to the end of the period. Payments are non-refundable, like other AI providers, and unused AI does not roll over. Every plan includes a commercial-use licence for one person on the plan's computers.
 - **Or stay free:** OpenCode, Anthropic, OpenAI, Google, Ollama, LM Studio and any compatible server keep working, with or without Pro.
 
 [Plans, limits, privacy and how connecting works](docs/PRO.md) · [Pricing page and checkout](https://pro.gh0sting.dev/) (the Pro gateway address; your PullPatrol shows it too).

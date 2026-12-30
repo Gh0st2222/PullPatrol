@@ -9,7 +9,7 @@
   let looking = $state(false), asked = $state(false);
   const tools = $derived(app.account.git && app.account.gh), signed = $derived(!!app.account.user), ai = $derived(!!app.settings?.ready);
   const at = $derived(!tools ? 0 : !signed ? 1 : !ai ? 2 : 3);
-  async function look() { looking = true; const a = await app.do<Account>('account'); if (a) app.account = a; looking = false; }
+  async function look() { looking = true; const a = await app.do<Account>('account'); if (a) app.account = a; looking = false; if (a?.user && !app.acct) void app.githubAccount(); }
   // While someone signs in outside of the app, look every few seconds whether it's done.
   $effect(() => {
     if (!asked || signed) return;

@@ -275,6 +275,47 @@ fn list(v: &Value) -> &[Value] {
     v["nodes"].as_array().map_or(&[], Vec::as_slice)
 }
 
+/// Whether `gh` keeps a GitHub login for this run. Asked locally: no network and the token is not handed out.
+pub async fn has_login() -> bool {
+    auth_token().await.is_some()
+}
+
+/// Signs `gh` out of GitHub: the same login PullPatrol uses for repositories and for the Pro account, so one sign-out
+/// covers both. False when nobody was signed in or `gh` refused.
+pub async fn sign_out() -> bool {
+    let gh = gh_exe();
+    // With one account on this computer, GitHub's own sign-out needs no name. With more, it has to be told which.
+    if matches!(run(&gh, None, &["auth", "logout", "--hostname", "github.com"], None, QUICK).await, Ok(r) if r.ok) {
+        return true;
+    }
+    let user = match run(&gh, None, &["api", "user", "--jq", ".login"], None, QUICK).await {
+        Ok(r) if r.ok => String::from_utf8_lossy(&r.out).trim().to_string(),
+        _ => return false,
+    };
+    if user.is_empty() {
+        return false;
+    }
+    matches!(run(&gh, None, &["auth", "logout", "--hostname", "github.com", "--user", user.as_str()], None, QUICK).await, Ok(r) if r.ok)
+}
+
+/// The token of the GitHub login `gh` keeps for this computer, if there is one. It is used once to sign the Pro
+/// account in with the same GitHub account — the gateway checks it with GitHub and keeps nothing of it.
+pub(crate) async fn auth_token() -> Option<String> {
+    // `gh auth token` hands out the token Windows keeps for gh even when GH_CONFIG_DIR points to a folder without a
+    // login (a review copy, a run with its own folders). Without a hosts.yml there, this gh has no login.
+    if let Ok(dir) = std::env::var("GH_CONFIG_DIR") {
+        if !dir.trim().is_empty() && !std::path::Path::new(&dir).join("hosts.yml").is_file() {
+            return None;
+        }
+    }
+    let r = run(&gh_exe(), None, &["auth", "token"], None, QUICK).await.ok()?;
+    if !r.ok {
+        return None;
+    }
+    let t = String::from_utf8_lossy(&r.out).trim().to_string();
+    (!t.is_empty() && !t.contains(char::is_whitespace)).then_some(t)
+}
+
 /// Who is signed in, or why nobody is.
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Account {

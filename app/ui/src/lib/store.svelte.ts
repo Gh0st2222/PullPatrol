@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Account, Ask, Busy, Clash, DiffFile, Entry, Idle, Issue, IssuePage, Model, Need, Own, Page, ProMe, Pull, PullPage, Queue, Remark, Repo, Review, Service, Settings, Shot, Since, Talk, Team, Triage, Wire, Wish, Work } from './types';
+import type { Account, AccountView, Ask, Busy, Clash, DiffFile, Entry, Idle, Issue, IssuePage, Model, Need, Own, Page, ProMe, Pull, PullPage, Queue, Remark, Repo, Review, Service, Settings, Shot, Since, Talk, Team, Triage, Wire, Wish, Work } from './types';
 
 export type View = 'inbox' | 'pulls' | 'issues' | 'agents';
 export type SettingsPage = 'ai' | 'work' | 'repo' | 'team' | 'news' | 'money' | 'space' | 'look' | 'about';
@@ -60,6 +60,12 @@ class App {
   models = $state<Model[]>([]);
   /** The PullPatrol Pro plan as last read from the gateway, or null when no Pro service is connected. */
   pro = $state<ProMe | null>(null);
+  /** The signed-in PullPatrol Pro account (Google or GitHub), when there is one. */
+  acct = $state<AccountView | null>(null);
+  /** Profile pictures already fetched, by address, as data: addresses the page can show without the web. */
+  pics = $state<Record<string, string>>({});
+  /** Addresses already asked for, so a picture that can't be fetched is never asked for again. */
+  #asked = new Set<string>();
   gallery = $state<{ shots: Shot[]; at: number } | null>(null);
   toast = $state<{ text: string; bad: boolean; id: number } | null>(null);
   closing = $state(0);
@@ -143,9 +149,121 @@ class App {
     }
     this.booted = true;
     if (this.account.user && this.name) this.reload();
+    void this.beginAccount();
+  }
+
+  /** At the start: read the account, or sign in quietly with the GitHub login PullPatrol already uses. */
+  private async beginAccount() {
+    const a = await this.loadAccount();
+    if (a === null) await this.githubAccount();
+  }
+
+  /** Reads the signed-in account and its plans. Null when signed out; undefined when the engine could not answer. */
+  async loadAccount(): Promise<AccountView | null | undefined> {
+    try {
+      const a = await invoke<AccountView | null>('account_status');
+      this.acct = a ?? null;
+      return this.acct;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Signs the Pro account in with the GitHub account `gh` is already logged in with — the same login PullPatrol
+   * needs for everything else. No browser and no second GitHub sign-in.
+   */
+  async githubAccount(): Promise<AccountView | null | undefined> {
+    try {
+      const a = await invoke<AccountView | null>('account_github');
+      this.acct = a ?? null;
+      if (a) {
+        // It can be another GitHub login than the window opened with, or the first one on this computer: the
+        // repositories and what belongs to them are read again, and what another account left is already gone.
+        await this.reloadSession();
+        await this.loadPro(true);
+      }
+      return this.acct;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The repositories and everything that belongs to them, as the core has them now — after the GitHub login changed. */
+  private async reloadSession() {
+    const b = await this.do<any>('boot');
+    if (!b) return;
+    this.repos = b.book.repos;
+    this.works = b.works;
+    this.drafts = b.drafts;
+    this.queue = b.queue;
+    this.teams = b.teams;
+    this.take(b.settings);
+    const name = b.book.open || b.book.repos[0]?.name || '';
+    if (!name) return this.clearSession();
+    if (name !== this.name) {
+      this.name = name;
+      this.pulls = this.issues = this.page = this.issue = this.files = this.found = null;
+      this.all = {};
+      this.triages = {};
+      this.sel = { pulls: 0, issues: 0, agents: this.sel.agents };
+    }
+    this.reload();
+  }
+
+  /** Nothing of a repository stays in the window: after Sign out, or when the GitHub account has none here yet. */
+  private clearSession() {
+    this.repos = [];
+    this.works = [];
+    this.name = '';
+    this.pulls = this.issues = this.page = this.issue = this.files = this.found = null;
+    this.all = {};
+    this.triages = {};
+    this.checks = {};
+    this.logs = {};
+    this.overlaps = {};
+    this.idle = [];
+    this.inbox = [];
+    this.marked = [];
+    this.need = null;
+    this.sel = { pulls: 0, issues: 0, agents: '' };
+  }
+
+  /** Signs out of the account here and on the gateway, signs out of GitHub (one login, one sign-out) and frees this computer's place in the plan. */
+  async signOutAccount() {
+    await this.do('account_logout');
+    this.acct = null;
+    this.pro = null;
+    // GitHub is signed out too, so the repositories and reviews of that account leave the window.
+    const a = await invoke<Account>('account').catch(() => null);
+    if (a) this.account = a;
+    this.clearSession();
+    await this.refresh();
+  }
+
+  /**
+   * The profile picture as a `data:` address, fetched once by the engine. '' until it arrives or when it can't be
+   * fetched — the pages then show the first letter of the name instead.
+   */
+  pic(url: string): string {
+    if (!url) return '';
+    const have = this.pics[url];
+    if (have !== undefined) return have;
+    if (!this.#asked.has(url)) {
+      this.#asked.add(url);
+      invoke<string | null>('account_avatar', { url }).then((d) => { if (d) this.pics[url] = d; }).catch(() => {});
+    }
+    return '';
   }
   /** The window opened with the account of the last time. Is it still the one? Without an answer nothing changes. */
-  private async greet() { const a = await invoke<Account>('account').catch(() => null); if (a && (a.user || !a.trouble || !a.git)) this.account = a; }
+  private async greet() {
+    const a = await invoke<Account>('account').catch(() => null);
+    if (!a || !(a.user || !a.trouble || !a.git)) return;
+    const other = !!a.user && a.user !== this.account.user;
+    this.account = a;
+    // Somebody else signed in to GitHub: what belonged to the account before is gone from here too.
+    if (other) await this.reloadSession();
+  }
   take(s: Settings | undefined) {
     if (!s) return;
     this.settings = s;

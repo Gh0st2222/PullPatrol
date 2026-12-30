@@ -4,6 +4,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const SERVICE: &str = "PullPatrol";
+
+/// Where the keys and the account session live. `PULLPATROL_KEYRING` gives a run of the app (a review copy, a test
+/// with its own `PULLPATROL_HOME`) a keyring of its own instead of the installed app's.
+fn keyring_service() -> String {
+    std::env::var("PULLPATROL_KEYRING").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| SERVICE.to_string())
+}
 /// Where the Ghost app keeps its keys, so that they can be taken over when the user asks for it.
 const GHOST: &str = "Ghost Harness";
 
@@ -188,7 +194,7 @@ impl Settings {
         if let Ok(key) = std::env::var("GHOST_API_KEY") {
             return Some(key).filter(|k| !k.is_empty());
         }
-        keyring::Entry::new(SERVICE, service.account()).ok()?.get_password().ok()
+        keyring::Entry::new(&keyring_service(), service.account()).ok()?.get_password().ok()
     }
 
     /// The key the Ghost app has saved for a service. Only read when the user asks to take it over.
@@ -199,11 +205,23 @@ impl Settings {
         keyring::Entry::new(GHOST, service.account()).ok()?.get_password().ok()
     }
 
+    /// Whether the Ghost app on this computer really has this service connected: it is in Ghost's own settings
+    /// (`connected`, or `provider` in settings from before several services could be connected) and Ghost holds a key
+    /// for it. Go and pay as you go share one OpenCode key, so the list tells them apart — a key alone never makes pay
+    /// as you go count as used.
+    pub fn ghost_uses(service: &Service) -> bool {
+        if Self::ghost_key(service).is_none() {
+            return false;
+        }
+        let dir = std::env::var_os("GHOST_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".ghost"));
+        std::fs::read_to_string(dir.join("settings.json")).is_ok_and(|text| ghost_connected_in(&text, &service.id))
+    }
+
     pub fn set_key(&self, service: &Service, key: &str) -> anyhow::Result<()> {
         if std::env::var_os("GHOST_API_KEY").is_some() {
             return Ok(());
         }
-        let entry = keyring::Entry::new(SERVICE, service.account())?;
+        let entry = keyring::Entry::new(&keyring_service(), service.account())?;
         if key.trim().is_empty() {
             let _ = entry.delete_credential();
         } else {
@@ -219,20 +237,28 @@ pub fn account_token() -> Option<String> {
     if std::env::var_os("GHOST_API_KEY").is_some() {
         return None;
     }
-    keyring::Entry::new(SERVICE, "account").ok()?.get_password().ok().filter(|t| !t.is_empty())
+    keyring::Entry::new(&keyring_service(), "account").ok()?.get_password().ok().filter(|t| !t.is_empty())
 }
 
 pub fn set_account_token(token: &str) -> anyhow::Result<()> {
     if std::env::var_os("GHOST_API_KEY").is_some() {
         return Ok(());
     }
-    let entry = keyring::Entry::new(SERVICE, "account")?;
+    let entry = keyring::Entry::new(&keyring_service(), "account")?;
     if token.trim().is_empty() {
         let _ = entry.delete_credential();
     } else {
         entry.set_password(token.trim())?;
     }
     Ok(())
+}
+
+/// Whether Ghost's settings text names this service as one the user has connected (or, in settings from before
+/// several services could be connected, as the provider in use).
+fn ghost_connected_in(settings: &str, id: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(settings) else { return false };
+    let connected: Vec<&str> = v.get("connected").and_then(|c| c.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    connected.contains(&id) || connected.is_empty() && v.get("provider").and_then(|p| p.as_str()) == Some(id)
 }
 
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
@@ -256,5 +282,17 @@ mod tests {
         assert_eq!(s.full("anthropic:claude-opus-5-6"), "anthropic:claude-opus-5-6");
         let again: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(again.own, s.own);
+    }
+
+    #[test]
+    fn pay_as_you_go_only_counts_when_ghost_has_it_connected() {
+        let s = r#"{"provider":"go","connected":["go","google"]}"#;
+        assert!(ghost_connected_in(s, "go"));
+        assert!(ghost_connected_in(s, "google"));
+        assert!(!ghost_connected_in(s, "zen"), "the shared OpenCode key is no sign that pay as you go is used");
+        let old = r#"{"provider":"go"}"#;
+        assert!(ghost_connected_in(old, "go"));
+        assert!(!ghost_connected_in(old, "zen"));
+        assert!(!ghost_connected_in("not json", "go"));
     }
 }

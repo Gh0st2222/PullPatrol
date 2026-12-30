@@ -42,11 +42,10 @@
     })();
   });
   async function signOutPro() {
-    await app.do('account_logout');
+    await app.signOutAccount();
     account = null;
-    await app.refresh();
     show(null);
-    said = { ok: true, text: 'Signed out. PullPatrol Pro is no longer connected on this computer.' };
+    said = { ok: true, text: 'Signed out of PullPatrol Pro and GitHub on this computer.' };
   }
   let pairOpen = $state(false);
   let proErr = $state('');
@@ -160,7 +159,7 @@
       {:else}
         <div class="grow">
           <b>PullPatrol Pro</b>
-          <small>{account ? `Signed in as ${account.user.email || account.user.name} · pick a plan for this computer` : 'Included AI from $20 a month · all models · free with your own key'}</small>
+          <small>{account ? `Signed in as ${account.user.email || account.user.name} · pick a plan for this computer` : 'Included AI from $20 a month · DeepSeek V4.1 Flash 1214 · free with your own key'}</small>
         </div>
         <div class="pacts">
           <button type="button" class="btn main" onclick={() => (app.sheet = 'plans')}>{account ? 'See plans' : 'Subscribe or sign in'}</button>

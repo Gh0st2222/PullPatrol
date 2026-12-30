@@ -1,6 +1,6 @@
 # PullPatrol Pro
 
-PullPatrol is free with your own key: OpenCode, Anthropic, OpenAI, Google, Ollama, LM Studio or any compatible server. **PullPatrol Pro** is the same app with the AI included: one bill, no keys to juggle, every model on every plan, and clear usage limits you can see at a glance.
+PullPatrol is free with your own key: OpenCode, Anthropic, OpenAI, Google, Ollama, LM Studio or any compatible server. **PullPatrol Pro** is the same app with the AI included: one bill, no keys to juggle, DeepSeek V4.1 Flash 1214 on every plan, and clear usage limits you can see at a glance.
 
 **[See the plans and subscribe →](https://pro.gh0sting.dev/)** — the pricing page of the Pro gateway.
 
@@ -13,14 +13,14 @@ PullPatrol is free with your own key: OpenCode, Anthropic, OpenAI, Google, Ollam
 | In any 5 hours | 10% of the month | 10% of the month | 10% of the month | 10% of the month |
 | In any week (7 days) | 50% of the month | 50% of the month | 50% of the month | 50% of the month |
 | Each month (billing period) | 100% | 100% | 100% | 100% |
-| Models | All | All | All | All |
+| Model | DeepSeek V4.1 Flash 1214 | Same | Same | Same |
 | Reviews at once | 1 | 2 | 4 | 8 |
 | Agents at once | 1 | 2 | 4 | 8 |
 | Repositories with auto-review | 3 | 15 | Unlimited | Unlimited |
 | Computers | 1 | 2 | 3 | 5 |
 | Commercial-use licence | ✓ | ✓ | ✓ | ✓ |
 
-Plans differ **only** in how much AI you get and how much can run at once. Every plan includes **all** tool-capable models in the catalogue (335 at launch, including DeepSeek V4.1 Flash 1214, the default) and the same routing. The monthly AI included is worth roughly $110+ on Starter, $290+ on Pro, $590+ on Max and $1,190+ on Max X2 — an approximation based on list prices; how far it goes depends on the model you pick and the size of your tasks. Pro's 2 reviews + 2 agents at once is PullPatrol's normal setting; Starter halves it; Max and Max X2 go up to 8.
+Plans differ **only** in how much AI you get and how much can run at once. Every plan includes **DeepSeek V4.1 Flash 1214**, the same model and the same routing, on every plan. The monthly AI included is worth roughly $110+ on Starter, $290+ on Pro, $590+ on Max and $1,190+ on Max X2 — an approximation based on list prices; how far it goes depends on the size and kind of your tasks. Pro's 2 reviews + 2 agents at once is PullPatrol's normal setting; Starter halves it; Max and Max X2 go up to 8.
 
 A **repository with auto-review** is a repository where PullPatrol reviews new pull requests by itself (Settings → the repository → *Review new pull requests by itself*). Starter covers 3 such repositories, Pro 15, Max and Max X2 have no limit. Past the plan's number, the switch says so and stays off.
 
@@ -50,7 +50,7 @@ The tightest is the 5-hour limit: 17% of it. The gateway reserves the call's wor
 
 ## Paying, cancelling, refunds
 
-- Payments and invoices are handled by **Stripe**. **Manage subscription** in the plan card opens Stripe's portal: change plan, update the card, see invoices, cancel.
+- Payments and invoices are handled by our payment provider. **Manage subscription** in the plan card opens the billing portal: change plan, update the card, see invoices, cancel.
 - **Upgrades** (for example Pro → Max) apply at once: the new allowance applies to the current month and what you already used counts against it.
 - **Downgrades** and **cancellation** take effect at the end of the paid period. Cancelling stops the next renewal; the plan stays active until then.
 - **All payments are non-refundable**, the same as Claude and other AI providers. Where consumer law gives a withdrawal right (for example in the EU or UK), you ask for the service to start immediately and the right of withdrawal ends once it has begun.
@@ -64,11 +64,11 @@ The tightest is the 5-hour limit: 17% of it. The gateway reserves the call's wor
 
 **First computer.** Settings → AI → PullPatrol Pro → **Subscribe or sign in** opens the PullPatrol Pro plans inside the app: four cards side by side — Starter, Pro, Max and Max X2 — with the price, what each one includes and what it adds to the plan before it. Pick one: PullPatrol shows a code and opens the checkout page in your browser with that plan marked and the code already filled in. Pay there, and PullPatrol connects itself as you come back.
 
-**Changing plans.** With a plan, the same screen opens from **Upgrade** (on Max X2 the button says **Plans**) in the plan card on the AI or Costs page. A higher plan opens Stripe's confirmation page with the new plan and the prorated total; a lower plan opens Stripe's plan options and takes effect at the end of the period you already paid for. The card updates as soon as Stripe confirms, and the plan you are on is marked as the current one.
+**Changing plans.** With a plan, the same screen opens from **Upgrade** (on Max X2 the button says **Plans**) in the plan card on the AI or Costs page. Pick the plan you want: the billing portal opens in your browser, where you switch to it. A higher plan applies at once and usage carries over; a lower plan takes effect at the end of the period you already paid for. The card updates as soon as the payment provider confirms, and the plan you are on is marked as the current one.
 
 **Another computer.** On a computer that already has Pro: Settings → Costs (or the AI page) → plan card → **Add a device** gives a code valid for 10 minutes. On the new computer: Settings → AI → PullPatrol Pro → **I use Pro on another device** → type the code. Each plan covers as many computers as its tier allows (1, 2, 3 or 5).
 
-**Lost every computer?** Contact the owner from the email on your Stripe receipt; your next computer can be linked to the same subscription.
+**Lost every computer?** Contact the owner from the email on your payment receipt; your next computer can be linked to the same subscription.
 
 **Disconnecting:** **Manage subscription** is for billing. Signed in with an account, **Sign out** ends the session, frees this computer's place in the plan and stops using the plan here; sign in again to come back. Without an account, choosing the PullPatrol Pro service in the list and pressing **Disconnect** signs this computer out of Pro without cancelling the subscription.
 
@@ -86,9 +86,9 @@ Every PullPatrol Pro plan includes a commercial-use licence for the person named
 
 ## Questions
 
-- **Why pay when PullPatrol is free?** The app stays free with your own key. Pro puts the AI on one bill: no key, no top-up, every model included, with your usage shown as simple percentages.
+- **Why pay when PullPatrol is free?** The app stays free with your own key. Pro puts the AI on one bill: no key, no top-up, DeepSeek V4.1 Flash 1214 included, with your usage shown as simple percentages.
 - **Can I still use OpenCode, OpenAI, Ollama or my own server with Pro?** Yes. Pro is one more service in the list; choose it for everything, for reviews, for agents, or switch back whenever you like.
-- **Which models do I get?** Every model the gateway lists, on every plan. No model is locked behind a tier.
+- **Which models do I get?** DeepSeek V4.1 Flash 1214, on every plan. One model, no tiers of models.
 - **What happens when my AI runs out?** AI on Pro pauses until the window resets (the message says when). Upgrade for more, or carry on with your own key.
 - **Do you keep my prompts or diffs?** No. Usage is stored in dollars only.
 - **How do I cancel?** Settings → Costs → plan card → Manage subscription. Cancelling stops the next renewal; the plan runs to the end of the period.
@@ -96,4 +96,4 @@ Every PullPatrol Pro plan includes a commercial-use licence for the person named
 - **Do my teammates need their own plan?** Team sharing works as before; each person reviewing with Pro AI needs a plan. Reviews shared by a teammate who already paid are not billed again.
 - **How do I use Pro on several computers?** Add a device (above). Up to the plan's device count.
 
-The gateway is run by the owner and shared with Ghost Pro. Questions about billing or the plans: open an issue or write from the email on your Stripe receipt.
+The gateway is run by the owner and shared with Ghost Pro. Questions about billing or the plans: open an issue or write from the email on your payment receipt.

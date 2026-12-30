@@ -118,8 +118,8 @@ pub struct Plan {
     pub price_usd: f64,
     pub popular: bool,
     pub tagline: String,
-    /// Internal numbers, used for "2.6× the AI usage of Starter" — never shown as money.
-    pub allowance_usd: f64,
+    /// What a month of the plan's AI is worth at list prices — the approximate "about $110+" shown with the plan.
+    pub worth_usd: f64,
     pub max_parallel: u32,
     pub max_repos: Option<u32>,
     pub devices: u32,
@@ -159,6 +159,7 @@ impl ProError {
             "bad_device_token" => format!("{pro} was signed out. Reconnect it in Settings."),
             "auth_unavailable" => "This sign-in method isn't set up on the gateway right now. Try the other one.".into(),
             "bad_account_token" => "Your account session has ended. Sign in again.".into(),
+            "bad_github_token" => "GitHub did not accept that sign-in. Sign in to GitHub again, then try once more.".into(),
             "device_limit" => format!("Your plan already uses all of its computers. Disconnect one you no longer use, or upgrade {pro}."),
             "no_plan" => format!("No active {pro} plan is linked to this account yet."),
             "checkout_unavailable" => "Checkout is not available right now. Please try again in a moment.".into(),
@@ -345,7 +346,8 @@ pub async fn plans(http: &reqwest::Client) -> anyhow::Result<PlanList> {
 }
 
 pub async fn portal(http: &reqwest::Client, token: &str, tier: Option<&str>) -> anyhow::Result<String> {
-    // Naming a plan lets the portal open on that change: a confirmation page for an upgrade, the plan list for a downgrade.
+    // Naming a plan tells the portal which change the customer picked: Stripe pre-selects it (a confirmation page for an
+    // upgrade, the plan list for a downgrade); Whop opens the membership's manage page.
     let body = tier.map(|t| serde_json::json!({ "tier": t }));
     let (status, text) = call(http, reqwest::Method::POST, "/v1/me/portal", Some(token), body.as_ref()).await?;
     if status != 200 {
@@ -426,11 +428,12 @@ mod tests {
 
     #[test]
     fn plans_keep_tiers_prices_and_limits() {
-        let list: PlanList = serde_json::from_str(r#"{"product":"patrol","pro_name":"PullPatrol Pro","currency":"usd","interval":"month","total_models":335,"no_refund":"All payments are non-refundable.","tiers":[{"key":"starter","name":"Starter","price_usd":20,"popular":false,"tagline":"For your own projects.","allowance_usd":11.5,"max_parallel":1,"max_repos":3,"devices":1},{"key":"pro","name":"Pro","price_usd":50,"popular":true,"tagline":"For maintainers with a queue.","allowance_usd":30,"max_parallel":2,"max_repos":15,"devices":2}]}"#).unwrap();
-        assert_eq!((list.product.as_str(), list.pro_name.as_str(), list.total_models), ("patrol", "PullPatrol Pro", Some(335)));
+        let list: PlanList = serde_json::from_str(r#"{"product":"patrol","pro_name":"PullPatrol Pro","currency":"usd","interval":"month","total_models":1,"no_refund":"All payments are non-refundable.","tiers":[{"key":"starter","name":"Starter","price_usd":20,"popular":false,"tagline":"For your own projects.","worth_usd":110,"max_parallel":1,"max_repos":3,"devices":1},{"key":"pro","name":"Pro","price_usd":50,"popular":true,"tagline":"For maintainers with a queue.","worth_usd":290,"max_parallel":2,"max_repos":15,"devices":2}]}"#).unwrap();
+        assert_eq!((list.product.as_str(), list.pro_name.as_str(), list.total_models), ("patrol", "PullPatrol Pro", Some(1)));
         let pro = &list.tiers[1];
         assert_eq!((pro.key.as_str(), pro.name.as_str(), pro.price_usd, pro.popular, pro.max_parallel, pro.max_repos, pro.devices), ("pro", "Pro", 50.0, true, 2, Some(15), 2));
         assert_eq!((list.tiers[0].tagline.as_str(), list.tiers[0].max_repos), ("For your own projects.", Some(3)));
+        assert_eq!((pro.worth_usd, list.tiers[0].worth_usd), (290.0, 110.0));
     }
 
     #[test]

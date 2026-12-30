@@ -34,6 +34,17 @@
   </div>
   <!-- Below the four, so that these never move and none is pushed out of a low window. -->
   <div class="sub">{#key app.view}{#if app.view !== 'inbox'}<div class="wide"><Stages view={app.view} /></div>{/if}{/key}</div>
+  {#if app.acct}
+    {@const u = app.acct.user}
+    {@const face = app.pic(u.picture)}
+    <div class="me" title={[u.name, u.username && `@${u.username}`, u.email].filter(Boolean).join(' · ')}>
+      <span class="face" aria-hidden="true">{#if face}<img src={face} alt="" />{:else}{(u.username || u.name || u.email || '?').trim().charAt(0).toUpperCase()}{/if}</span>
+      <span class="wide who"><b class="cut">{u.username || u.name || u.email}</b>{#if u.email}<small class="cut">{u.email}</small>{/if}</span>
+      <button class="icon out wide" aria-label="Sign out" title="Sign out" onclick={() => app.signOutAccount()}><Icon name="exit" size={15} /></button>
+    </div>
+  {:else}
+    <button class="item sign" onclick={() => (app.sheet = 'plans')} title="Sign in to PullPatrol Pro"><Icon name="person" /><span class="wide">Sign in</span></button>
+  {/if}
   <button class="item" onclick={() => (app.sheet = 'settings')} title="Settings (Ctrl+,)"><Icon name="gear" /><span class="wide">Settings</span></button>
 </nav>
 
@@ -49,5 +60,13 @@
   .n { color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
   .turn { min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--button); color: var(--button-text); font-size: 0.82em; font-weight: 650; display: grid; place-items: center; }
-  @container shell (max-width: 77em) { .wide { display: none; } .repo, .item { justify-content: center; padding: 0; } .repo { border: 0; height: 36px; } .item { position: relative; } .item.on { background: var(--press); } .turn, .dot { position: absolute; top: 2px; right: 0; transform: scale(0.85); } }
+  /* Who is signed in: their picture, username and e-mail, with Sign out. Sits above Settings, like the way out. */
+  .me { display: flex; align-items: center; gap: 9px; flex: none; min-height: 40px; margin: 4px 0 2px; padding: 4px 5px 4px 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--raise); }
+  .me:hover { border-color: var(--line-strong); }
+  .face { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: var(--accent-wash); color: var(--accent); font-weight: 650; font-size: 0.82em; }
+  .face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .who { flex: 1; min-width: 0; line-height: 1.25; } .who b, .who small { display: block; } .who b { font-weight: 600; } .who small { color: var(--faint); font-weight: 400; font-size: 0.84em; }
+  .me .out { width: 24px; height: 24px; }
+  .sign { color: var(--accent); }
+  @container shell (max-width: 77em) { .wide { display: none; } .repo, .item { justify-content: center; padding: 0; } .repo { border: 0; height: 36px; } .item { position: relative; } .item.on { background: var(--press); } .turn, .dot { position: absolute; top: 2px; right: 0; transform: scale(0.85); } .me { justify-content: center; padding: 4px; border-color: transparent; background: none; } .me .face { width: 28px; height: 28px; } }
 </style>

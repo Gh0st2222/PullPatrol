@@ -6,13 +6,19 @@ const home = process.env.PULLPATROL_HOME, args = process.argv.slice(2);
 const no = (text, body) => { if (body) process.stdout.write(JSON.stringify(body)); console.error(text); process.exit(1); };
 const say = (v) => { process.stdout.write(typeof v === 'string' || Buffer.isBuffer(v) ? v : JSON.stringify(v)); };
 if (args[0] === '--version') { say('gh version 2.0.0 (stand-in)\n'); process.exit(0); }
-if (args[0] !== 'api') no('unknown: ' + args.join(' '));
+if (args[0] !== 'api' && args[0] !== 'auth') no('unknown: ' + args.join(' '));
 // Several calls come at once. Whoever changes something holds this folder meanwhile.
 const lock = `${home}/gh.lock`, nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 for (let i = 0; ; i++) try { mkdirSync(lock); break; } catch { if (i > 400 && existsSync(lock) && Date.now() - statSync(lock).mtimeMs > 5000) rmSync(lock, { recursive: true, force: true }); nap(15); }
 process.on('exit', () => rmSync(lock, { recursive: true, force: true }));
 const w = JSON.parse(readFileSync(`${home}/gh.json`, 'utf8'));
 const save = () => writeFileSync(`${home}/gh.json`, JSON.stringify(w));
+// The login `gh` keeps: `auth token` hands the token out while there is one, and `auth logout` removes it and signs out.
+if (args[0] === 'auth') {
+  if (args[1] === 'token') { if (w.signedOut || !w.token) no('You are not logged into any GitHub hosts. To log in, run: gh auth login'); say(w.token + '\n'); process.exit(0); }
+  if (args[1] === 'logout') { if (w.signedOut) no('not logged in to github.com'); delete w.token; w.signedOut = true; save(); console.error('Logged out of github.com'); process.exit(0); }
+  no('unknown: ' + args.join(' '));
+}
 const input = args.includes('--input') ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
 if (w.offline && args[1] === 'graphql') no('error connecting to api.github.com');
 if (w.signedOut) no('To get started with GitHub CLI, please run:  gh auth login');

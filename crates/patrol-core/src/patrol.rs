@@ -618,6 +618,62 @@ impl Patrol {
         self.engine.stop_all();
     }
 
+    // ---- the Pro account, signed in with the GitHub login PullPatrol already uses
+
+    /// Signs the Pro account in with the GitHub account `gh` is already logged in with — the same login PullPatrol
+    /// needs for everything else, so there is no second GitHub sign-in and no browser. None when there is no GitHub
+    /// login or the gateway refused it. Signing out of GitHub removes this login, so nothing links by itself after it.
+    pub async fn connect_github_account(&self) -> Option<ghost_core::account::AccountView> {
+        let token = crate::gh::auth_token().await?;
+        let view = self.engine.account_github(&token).await.ok()?;
+        self.claim_login(&view.user.username);
+        Some(view)
+    }
+
+    /// The repositories kept here belong to the GitHub account that added them. When a different account is signed in,
+    /// nothing of the one before stays: repositories, reviews, triages, talks, agents, their work and the queue are
+    /// forgotten, and so are the clones and pictures read for them. Settings and keys stay.
+    pub fn claim_login(&self, login: &str) {
+        let login = login.trim();
+        if login.is_empty() {
+            return;
+        }
+        let foreign = {
+            let b = self.book.lock().unwrap();
+            b.repos.iter().any(|r| !r.viewer.is_empty() && !r.viewer.eq_ignore_ascii_case(login))
+        };
+        if !foreign {
+            return;
+        }
+        self.stop_all();
+        {
+            let mut b = self.book.lock().unwrap();
+            b.repos.clear();
+            b.open.clear();
+            b.own.clear();
+            b.aside.clear();
+            b.rooms.clear();
+            let _ = b.save();
+        }
+        for folder in ["reviews", "triage", "talks", "works", "work", "repos", "media"] {
+            let _ = std::fs::remove_dir_all(home().join(folder));
+        }
+        let _ = std::fs::remove_file(home().join("drafts.json"));
+        self.reviews.lock().unwrap().clear();
+        self.triages.lock().unwrap().clear();
+        self.talks.lock().unwrap().clear();
+        self.works.lock().unwrap().clear();
+        self.drafts.lock().unwrap().clear();
+        self.touched.lock().unwrap().clear();
+        self.diffs.lock().unwrap().clear();
+        self.issues.lock().unwrap().clear();
+        self.now.lock().unwrap().clear();
+        let mut q = self.queue.lock().unwrap();
+        q.items.clear();
+        q.paused.clear();
+        q.save();
+    }
+
     // ---- the queue
 
     pub fn queue(&self) -> Queue {
@@ -1935,10 +1991,11 @@ impl Patrol {
         json!({"path": f.path, "line": f.line, "end": f.end, "text": format!("**{}**\n\n{}{fix}", f.title.trim_end_matches('.'), f.explain)})
     }
 
-    /// Services the Ghost app has a key for and this one doesn't.
+    /// Services the Ghost app on this computer has connected, with a key, and this one doesn't use yet. What Ghost
+    /// has connected comes from Ghost's own settings: Go and pay as you go share one key, so the key alone can't tell them apart.
     pub fn from_ghost(&self) -> Vec<Value> {
         let s = self.engine.settings();
-        ghost_core::services::known().filter(|k| !k.keyless && !s.usable(&k.id) && ghost_core::config::Settings::ghost_key(k).is_some()).map(|k| json!({"id": k.id, "name": k.name})).collect()
+        ghost_core::services::known().filter(|k| !k.keyless && !s.usable(&k.id) && ghost_core::config::Settings::ghost_uses(k)).map(|k| json!({"id": k.id, "name": k.name})).collect()
     }
     pub async fn take_from_ghost(&self, id: &str) -> anyhow::Result<String> {
         let service = ghost_core::services::find(id).ok_or_else(|| anyhow!("There is no such service."))?;

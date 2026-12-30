@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from '../lib/store.svelte';
   let busy = $state('');
-  /** Only looks whether there is a key. It is copied when the user says so. */
+  /** Only looks at what Ghost has connected here. It is copied when the user says so. */
   async function take(id: string, name: string) {
     busy = id;
     if (await app.do('take_from_ghost', { id })) app.say(`${name} is connected.`);
