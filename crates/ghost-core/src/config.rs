@@ -87,6 +87,8 @@ pub struct Settings {
     pub allowed_tools: BTreeMap<String, Vec<String>>,
     /// How many days after its last use a session can still be undone.
     pub undo_days: u32,
+    /// Old notes of the Rust compiler are cleared in projects the agent works in.
+    pub tidy: bool,
     pub recent_projects: Vec<String>,
 }
 
@@ -121,6 +123,7 @@ impl Default for Settings {
             mcp: BTreeMap::new(),
             allowed_tools: BTreeMap::new(),
             undo_days: 30,
+            tidy: true,
             recent_projects: vec![],
         }
     }
@@ -262,9 +265,25 @@ fn ghost_connected_in(settings: &str, id: &str) -> bool {
 }
 
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path)?;
+    replace(path, data, true)
+}
+
+/// `flush` waits until the new file is really on the disk. Without that, a power cut can leave an empty file in its place.
+pub(crate) fn replace(path: &std::path::Path, data: &[u8], flush: bool) -> anyhow::Result<()> {
+    use std::io::Write;
+    // A name of its own, because a second Ghost may save the same file at this moment.
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let tmp = path.with_extension(format!("{}-{}.tmp", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let write = || {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        if flush {
+            f.sync_data()?;
+        }
+        drop(f);
+        std::fs::rename(&tmp, path)
+    };
+    write().inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
     Ok(())
 }
 
@@ -294,5 +313,20 @@ mod tests {
         assert!(ghost_connected_in(old, "go"));
         assert!(!ghost_connected_in(old, "zen"));
         assert!(!ghost_connected_in("not json", "go"));
+    }
+
+    #[test]
+    fn many_save_the_same_file() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("settings.json");
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let file = &file;
+                s.spawn(move || (0..20).for_each(|_| write_atomic(file, format!("{i}").repeat(500).as_bytes()).unwrap()));
+            }
+        });
+        let now = std::fs::read_to_string(&file).unwrap();
+        assert!(now.len() == 500 && now.chars().all(|c| now.starts_with(c)));
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
     }
 }

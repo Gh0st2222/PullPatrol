@@ -10,8 +10,9 @@ use crate::tools::{self, Ctx, Output};
 use crate::util::{clip, home, id, now_ms};
 use crate::undo::{self, Other, Touch};
 use crate::check::{self, Problem};
+use crate::disk;
 use crate::types::{self, Types};
-use crate::{git, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare};
+use crate::{git, hours, instructions, keep, mcp, notes, perm, road, said, score, secrets, spare};
 use ghost_browser::Browser;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -171,6 +172,7 @@ pub struct Live {
     /// Running commands by tool call, to move them to the background.
     pub asides: Mutex<HashMap<String, CancellationToken>>,
     night: Mutex<Night>,
+    habits: Mutex<Habits>,
     wind: Mutex<Option<Wind>>,
     /// How long Git's record of commits was at the last look. None before the first.
     commits: Mutex<Option<u64>>,
@@ -234,10 +236,27 @@ struct Night {
     closing: bool,
     /// It was asked to compare its work with everything the user wanted, since it was last sent on.
     looked: bool,
+    /// What it needs from the user, when it can't go on without them.
+    need: String,
+    /// How often it rested because of that and looked again.
+    looks: u32,
+    /// What the app noticed when it stopped, for the message that sends it on.
+    noticed: String,
     /// The round only ended because it was long.
     long: bool,
     /// When it last thought about the way as a whole.
     thought: Option<Instant>,
+}
+
+/// What the agent was reminded of. Kept from one round to the next, so it doesn't hear the same thing again and again.
+#[derive(Default)]
+struct Habits {
+    /// Steps since the task list was last sent.
+    unlisted: usize,
+    /// Long commands it waited for.
+    waited: usize,
+    /// It was shown what the user asked for before it stopped, since they last wrote.
+    checked: bool,
 }
 
 fn asleep(goal: &str) -> String {
@@ -260,6 +279,9 @@ const AWAKE: &str = "\n\n[Ghost: the user is back. Finish what you're doing and 
 const GRACE: Duration = Duration::from_secs(90);
 /// How long to wait after an error, by how many came in a row. Together they outlast a plan's limit of five hours.
 const REST: [u64; 6] = [30, 120, 300, 600, 1200, 1800];
+/// When it can't go on without the user but its work isn't finished: how long it rests before it looks again, and how often.
+const NAP: Duration = Duration::from_secs(1800);
+const NAPS: u32 = 3;
 
 /// What the agent did since the last time it stopped.
 struct Round {
@@ -288,9 +310,24 @@ fn last_round(entries: &[Entry]) -> Round {
     r
 }
 
+/// Writes down when the app itself took seconds for something that should be quick, because such pauses can't be seen in the chat.
+fn slow(session: &str, parts: &[(&str, Duration)]) {
+    if parts.iter().all(|p| p.1 < Duration::from_secs(3)) {
+        return;
+    }
+    let file = home().join("slow.jsonl");
+    if file.metadata().is_ok_and(|m| m.len() > 200_000) {
+        let _ = std::fs::rename(&file, home().join("slow.old.jsonl"));
+    }
+    let parts: serde_json::Map<String, Value> = parts.iter().filter(|p| p.1.as_millis() > 50).map(|(k, d)| (k.to_string(), json!(d.as_millis() as u64))).collect();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = std::io::Write::write_all(&mut f, format!("{}\n", json!({"at": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(), "session": session, "ms": parts})).as_bytes());
+    }
+}
+
 /// Errors that no waiting will solve.
 fn hopeless(error: &str) -> bool {
-    ["API key", "no usage left", "Global region"].iter().any(|w| error.contains(w))
+    ["API key", "no credit left", "Global region"].iter().any(|w| error.contains(w))
 }
 
 #[derive(Clone, Default)]
@@ -304,9 +341,12 @@ struct Had {
 
 impl Live {
     pub fn with<T>(&self, f: impl FnOnce(&mut Session) -> T) -> T {
+        let start = Instant::now();
         let mut s = self.session.lock().unwrap();
+        let waited = start.elapsed();
         let r = f(&mut s);
         let _ = s.save_meta();
+        slow(&self.id, &[("lock", waited), ("save", start.elapsed() - waited)]);
         r
     }
     /// Like `with`, for reading only.
@@ -394,9 +434,16 @@ pub struct Engine {
     /// The Pro plan as last known. Cached from the gateway and kept in pro.json for offline display.
     pro: Mutex<Option<crate::pro::ProMe>>,
     /// Pro receipts collected during the current turn, for the turn's own receipt line.
-    pro_turn: Mutex<Option<crate::pro::ProUse>>,
+    /// By session, because several can work at once.
+    pro_turn: Mutex<HashMap<String, crate::pro::ProUse>>,
+    /// Services that didn't answer, and why.
+    ailing: Mutex<HashMap<String, String>>,
     /// The signed-in Pro account, when there is one. Its token also lives in Windows Credential Manager.
     account: Mutex<Option<crate::account::Session>>,
+    /// The app's window is minimised, so live pictures would be for nobody.
+    pub unseen: AtomicBool,
+    /// When the space a project takes was last looked at, and what the agent was told about it.
+    disks: Mutex<HashMap<PathBuf, (Option<Instant>, u64)>>,
 }
 
 /// The second copy on another drive: what waits to be copied, and how it went.
@@ -447,13 +494,14 @@ impl Engine {
                 s(Event { session: tab, kind: Kind::Browser { live } })
             }),
         );
+        let settings = Settings::load();
         let saved = crate::pro::load_saved();
         let account = crate::config::account_token().map(|token| crate::account::Session { token, user: crate::account::load_saved().map(|v| v.user).unwrap_or_default() });
         let provider = Provider::new();
         provider.set_pro_parallel(pro_parallel(saved.as_ref()));
         Arc::new(Self {
-            settings: RwLock::new(Settings::load()),
-            models: Default::default(),
+            models: RwLock::new(crate::models::saved(&settings)),
+            settings: RwLock::new(settings),
             provider,
             live: Default::default(),
             sink,
@@ -467,7 +515,10 @@ impl Engine {
             rules_of: Default::default(),
             pro: Mutex::new(saved),
             pro_turn: Default::default(),
+            ailing: Default::default(),
             account: Mutex::new(account),
+            unseen: AtomicBool::new(false),
+            disks: Default::default(),
         })
     }
 
@@ -516,9 +567,40 @@ impl Engine {
     }
 
     pub async fn refresh_models(&self) -> Vec<Model> {
-        let list = crate::models::load(&self.provider.http, &self.settings()).await;
-        *self.models.write().unwrap() = list.clone();
-        list
+        let all = self.settings().connected;
+        futures_util::future::join_all(all.iter().map(|id| self.refresh_service(id))).await;
+        let s = self.settings();
+        let mut list = self.models.write().unwrap();
+        list.retain(|m| s.connected.iter().any(|c| c == m.service()));
+        *list = crate::models::with_chosen(&s, std::mem::take(&mut *list));
+        list.clone()
+    }
+
+    /// The models as far as they are known right now.
+    pub fn known_models(&self) -> Vec<Model> {
+        self.models.read().unwrap().clone()
+    }
+
+    /// Asks one service, so that a slow one doesn't hold up the others.
+    pub async fn refresh_service(&self, id: &str) {
+        let Some(service) = self.settings().service(id) else { return };
+        let (new, trouble) = crate::models::of(&self.provider.http, &self.settings(), &service).await;
+        {
+            let mut ailing = self.ailing.lock().unwrap();
+            match trouble {
+                Some(why) => ailing.insert(id.into(), why),
+                None => ailing.remove(id),
+            };
+        }
+        let s = self.settings();
+        let mut list = self.models.write().unwrap();
+        list.retain(|m| m.service() != id && s.connected.iter().any(|c| c == m.service()));
+        if s.connected.iter().any(|c| c == id) {
+            list.extend(new);
+        }
+        let place = |m: &Model| s.connected.iter().position(|c| c == m.service()).unwrap_or(usize::MAX);
+        list.sort_by_key(place);
+        *list = crate::models::with_chosen(&s, std::mem::take(&mut *list));
     }
 
     pub fn model(&self, id: &str) -> Model {
@@ -589,7 +671,7 @@ impl Engine {
             s.recent_projects.insert(0, p);
             s.recent_projects.truncate(20);
         })?;
-        let session = Session { meta, entries: vec![] };
+        let session = Session::new(meta, vec![]);
         session.save_meta()?;
         Ok(self.keep(session))
     }
@@ -626,6 +708,7 @@ impl Engine {
             held: Default::default(),
             asides: Default::default(),
             night: Default::default(),
+            habits: Default::default(),
             wind: Default::default(),
             commits: Default::default(),
             measuring: AtomicBool::new(false),
@@ -797,7 +880,7 @@ impl Engine {
         meta.id = id("ses");
         meta.title = clip(&format!("{} (2)", meta.title), 90);
         (meta.created, meta.updated) = (now_ms(), now_ms());
-        (meta.pinned, meta.archived, meta.unfinished, meta.away, meta.total) = (false, false, None, None, Usage::default());
+        (meta.pinned, meta.archived, meta.unfinished, meta.away, meta.slept, meta.total) = (false, false, None, None, None, Usage::default());
         meta.plan.clear();
         meta.stages = road::at(&entries, &meta.stages);
         meta.score = score::at(meta.score.take(), entries.last().map_or(0, Entry::ts));
@@ -826,7 +909,7 @@ impl Engine {
                 _ => {}
             }
         }
-        let s = Session { meta, entries };
+        let s = Session::new(meta, entries);
         s.save_all()?;
         Ok(self.keep(s).id.clone())
     }
@@ -917,6 +1000,12 @@ impl Engine {
         }
         let running = l.running.load(Ordering::SeqCst);
         let was = l.peek(|s| s.meta.away.is_some());
+        if limit.is_none() && was {
+            let need = l.night.lock().unwrap().need.clone();
+            self.report_night(&l, &need, "");
+        } else if limit.is_some() {
+            l.with(|s| s.meta.slept = None);
+        }
         {
             let mut n = l.night.lock().unwrap();
             // Switched on and off again before the model heard of it, there is nothing to tell.
@@ -966,7 +1055,7 @@ impl Engine {
     }
 
     /// The agent says that everything is finished, or that only the user can help. The error says why it isn't.
-    pub fn finish(&self, l: &Live, blocked: bool, missing: &[String]) -> Result<String, String> {
+    pub fn finish(&self, l: &Live, blocked: bool, need: &str, missing: &[String]) -> Result<String, String> {
         let (away, open) = l.peek(|s| (s.meta.away.clone(), s.meta.plan.iter().filter(|p| p.status != "done").map(|p| p.text.clone()).collect::<Vec<_>>()));
         let Some(away) = away else {
             return Ok("The user isn't asleep, so this isn't needed. End with your answer as usual.".into());
@@ -974,6 +1063,9 @@ impl Engine {
         let (requests, running) = (self.requests(l), self.still_running(l));
         let stages = l.peek(|s| s.meta.stages.clone());
         let mut n = l.night.lock().unwrap();
+        if blocked && need.is_empty() && !n.closing {
+            return Err("Say in `need` what exactly the user has to do or decide, so that they can do it right away. If you can't name anything that only they can do, you aren't blocked: go on with the work.".into());
+        }
         let some = |l: &[String]| l.iter().take(8).map(|t| clip(t, 200)).collect::<Vec<_>>().join("; ");
         if !blocked && !n.closing {
             if !missing.is_empty() {
@@ -1007,16 +1099,22 @@ impl Engine {
             return Ok(out);
         }
         n.done = true;
+        n.need = if blocked { need.into() } else { String::new() };
         let left = if n.left.is_empty() { String::new() } else { format!(" These needed the user while they slept, so name them if they still matter:\n- {}", n.left.join("\n- ")) };
         let running = if running.is_empty() { String::new() } else { format!(" Name what still runs, too:\n{}", running.join("\n")) };
-        Ok(format!("Good. Now write the report they read when they wake up, and call nothing more: what is done, what you ran to check it, what you decided for them, and what is left and why.{left}{running}"))
+        let again = if blocked && (!open.is_empty() || road::open(&stages)) && n.looks < NAPS { " Begin with what you need from them. As your work isn't finished, the app lets you rest then and sends you on once more later, in case something has changed." } else { "" };
+        Ok(format!("Good. Now write the report they read when they wake up, and call nothing more: what is done, what you ran to check it, what you decided for them, and what is left and why.{again}{left}{running}"))
     }
 
     /// What starts the next round. `why` says what happened, if it wasn't just that the agent stopped.
     fn send_on(&self, l: &Live, why: Option<&str>) -> String {
         let (open, goal) = l.peek(|s| (s.meta.plan.iter().filter(|p| p.status != "done").map(|p| format!("- [{}] {}", p.status, clip(&p.text, 120))).collect::<Vec<_>>(), s.meta.away.as_ref().map(|a| a.goal.clone()).unwrap_or_default()));
         let running = self.still_running(l);
-        l.night.lock().unwrap().looked = false;
+        let noticed = {
+            let mut n = l.night.lock().unwrap();
+            n.looked = false;
+            std::mem::take(&mut n.noticed)
+        };
         let mut out = if goal.is_empty() {
             String::from("The user is asleep and wants you to keep working by yourself until everything they asked for is finished. The app sends this, not the user.\n")
         } else {
@@ -1032,8 +1130,19 @@ impl Engine {
         if !running.is_empty() {
             out.push_str(&format!("\nStill running in the background:\n{}\n", running.join("\n")));
         }
-        out.push_str("\n- If anything is still missing for that, unfinished or untested, go on with it now.\n- Don't ask them anything. Decide what can be changed later yourself and note it for your report. Leave what only they may decide, and go on with the rest.\n- Stay with what they asked for. Don't invent new work to keep busy.\n- When all of it is done and checked, call finish. If only they can solve what is left, call finish with state blocked.");
+        out.push_str(&noticed);
+        if let Some(room) = self.filled(l) {
+            out.push_str(&format!("\n{room}\n"));
+        }
+        out.push_str("\n- If anything is still missing for that, unfinished or untested, go on with it now.\n- Don't ask them anything. Decide what can be changed later yourself and note it for your report. Leave what only they may decide, and go on with the rest.\n- Stay with what they asked for. Don't invent new work to keep busy.\n- When all of it is done and checked, call finish. If only they can solve what is left, call finish with state blocked and say what you need.");
         out
+    }
+
+    /// How much of its room the conversation takes, so that the agent doesn't have to guess.
+    fn filled(&self, l: &Live) -> Option<String> {
+        let (now, model) = l.peek(|s| (s.meta.context, s.meta.model.clone()));
+        let room = self.room(&self.model(&model));
+        (now > 0 && room > 0).then(|| format!("Your conversation fills {}% of its room ({}k of {}k tokens). When it's full, the app condenses it by itself and you go on.", (now * 100 / room).min(100), now / 1000, room / 1000))
     }
 
     /// The road map and the open steps, for a message that sends the agent on.
@@ -1050,7 +1159,9 @@ impl Engine {
         out
     }
 
-    fn end_away(&self, l: &Live, why: Option<&str>) {
+    fn end_away(self: &Arc<Self>, l: &Arc<Live>, why: Option<&str>) {
+        let need = l.night.lock().unwrap().need.clone();
+        self.report_night(l, &need, why.unwrap_or(""));
         l.with(|s| s.meta.away = None);
         *l.night.lock().unwrap() = Night::default();
         self.send_meta(l);
@@ -1061,8 +1172,29 @@ impl Engine {
         }
     }
 
+    /// Writes down what the time without the user brought, for the card they see when they're back.
+    fn report_night(self: &Arc<Self>, l: &Arc<Live>, need: &str, why: &str) {
+        let Some(slept) = l.peek(|s| s.meta.away.as_ref().and_then(|a| crate::night::report(&s.entries, &s.meta, a, need, why, now_ms()))) else { return };
+        let project = l.peek(|s| s.meta.project.clone());
+        let (from, me, l) = (slept.from, self.clone(), l.clone());
+        l.with(|s| s.meta.slept = Some(slept));
+        tokio::spawn(async move {
+            let n = crate::night::commits(&project, from).await;
+            l.with(|s| if let Some(x) = s.meta.slept.as_mut().filter(|x| x.from == from) { x.commits = n });
+            me.send_meta(&l);
+        });
+    }
+
+    /// The user has read what the night brought.
+    pub fn read_night(&self, session: &str) -> anyhow::Result<()> {
+        let l = self.open(session)?;
+        l.with(|s| s.meta.slept = None);
+        self.send_meta(&l);
+        Ok(())
+    }
+
     /// After a round, while the user is asleep: true when another one should follow. Waits first if there is a reason to.
-    async fn goes_on(&self, l: &Live, cancel: &CancellationToken) -> bool {
+    async fn goes_on(self: &Arc<Self>, l: &Arc<Live>, cancel: &CancellationToken) -> bool {
         let Some(away) = l.peek(|s| s.meta.away.clone()) else { return false };
         if cancel.is_cancelled() {
             self.end_away(l, None);
@@ -1078,7 +1210,16 @@ impl Engine {
             n.note = None;
             let long = std::mem::take(&mut n.long);
             if n.done && round.error.is_none() {
-                end = Some(None);
+                let open = l.peek(|s| road::open(&s.meta.stages) || s.meta.plan.iter().any(|p| p.status != "done"));
+                if n.need.is_empty() || !open || n.closing || n.looks >= NAPS {
+                    end = Some(None);
+                } else {
+                    // The night is long, and what stood in the way may be gone later or look different.
+                    n.looks += 1;
+                    n.done = false;
+                    rest = std::env::var("GHOST_NAP").ok().and_then(|s| s.parse().ok()).unwrap_or(NAP.as_secs());
+                    why = Some(format!("You rested for a while, because you need this from them: {}\nThey haven't answered. Look once more: has something changed meanwhile? Is there another way that needs nobody, or a part of the work that doesn't depend on it? Then do that now. If there is still nothing you can do, call finish with state blocked again, and it's fine.", n.need));
+                }
             } else if away.limit > 0.0 && spent >= away.limit {
                 if n.closing {
                     end = Some(Some(format!("it reached your limit of ${}.", if away.limit.fract() == 0.0 { format!("{:.0}", away.limit) } else { format!("{:.2}", away.limit) })));
@@ -1124,7 +1265,8 @@ impl Engine {
         }
         if rest > 0 {
             let until = Instant::now() + Duration::from_secs(rest);
-            l.with(|s| if let Some(a) = &mut s.meta.away { a.rest = now_ms() + rest as i64 * 1000 });
+            let need = l.night.lock().unwrap().need.clone();
+            l.with(|s| if let Some(a) = &mut s.meta.away { (a.rest, a.need) = (now_ms() + rest as i64 * 1000, need) });
             self.send_meta(l);
             while Instant::now() < until && !cancel.is_cancelled() && l.peek(|s| s.meta.away.is_some()) && !l.has_mail() && l.ended.lock().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1134,9 +1276,13 @@ impl Engine {
         // They may have switched it off while it waited.
         let on = !cancel.is_cancelled() && l.peek(|s| s.meta.away.is_some());
         if on {
-            l.night.lock().unwrap().again = Some(self.send_on(l, why.as_deref()));
+            let again = self.send_on(l, why.as_deref());
+            let mut n = l.night.lock().unwrap();
+            // It has already looked back at everything before it rested.
+            n.looked = !std::mem::take(&mut n.need).is_empty();
+            n.again = Some(again);
         }
-        l.with(|s| if let Some(a) = &mut s.meta.away { (a.rest, a.rounds) = (0, a.rounds + 1) });
+        l.with(|s| if let Some(a) = &mut s.meta.away { (a.rest, a.rounds, a.need) = (0, a.rounds + 1, String::new()) });
         if cancel.is_cancelled() {
             self.end_away(l, None);
         } else {
@@ -1197,7 +1343,8 @@ impl Engine {
         {
             // They wrote, so they're there, and there is something new to do.
             let mut n = l.night.lock().unwrap();
-            (n.done, n.absent, n.idle, n.looked) = (false, false, 0, false);
+            (n.done, n.absent, n.idle, n.looked, n.looks) = (false, false, 0, false, 0);
+            n.need.clear();
             if !l.peek(|s| s.meta.away.is_some()) {
                 n.left.clear();
             }
@@ -1467,7 +1614,7 @@ impl Engine {
         for p in ids.iter().filter_map(|id| l.shells.get(id)).filter(|p| !p.told()) {
             p.tell();
             let how = if p.killed() { "was stopped by the user".into() } else { p.state() };
-            let text = shell::for_model_within(&p.fresh(), &history::dir(&l.id).join("output"), 6000);
+            let text = shell::for_model_within(shell::newest(&p.fresh()), &history::dir(&l.id).join("output"), 6000);
             let text = if text.trim().is_empty() { "No new output.".into() } else { format!("New output:\n{}", text.trim()) };
             out.push(format!("Background command \"{}\" ({}) {how} after {}s. {text}", if p.about.is_empty() { clip(&p.command, 80) } else { p.about.clone() }, p.id, p.lasted().as_secs()));
         }
@@ -1660,6 +1807,7 @@ impl Engine {
         if new > 0 {
             self.copy_soon(l);
         }
+        self.watch_disk(l, project);
         if l.with(|s| s.meta.score.as_mut().is_some_and(|c| { c.commits += new; c.due(new > 0) })) && !l.measuring.swap(true, Ordering::SeqCst) {
             // Beside the work, so nobody waits for it.
             let (me, l, project) = (self.clone(), l.clone(), project.to_path_buf());
@@ -1668,6 +1816,49 @@ impl Engine {
                 l.measuring.store(false, Ordering::SeqCst);
             });
         }
+    }
+
+    /// Now and then looks at how much space build output takes in the project, and tells the agent when it's a lot.
+    fn watch_disk(self: &Arc<Self>, l: &Arc<Live>, project: &Path) {
+        const OFTEN: Duration = Duration::from_secs(40 * 60);
+        {
+            let mut all = self.disks.lock().unwrap();
+            let d = all.entry(project.to_path_buf()).or_default();
+            if d.0.is_some_and(|t| t.elapsed() < OFTEN) {
+                return;
+            }
+            d.0 = Some(Instant::now());
+        }
+        let (me, l, project, tidy) = (self.clone(), l.clone(), project.to_path_buf(), self.settings().tidy);
+        tokio::spawn(async move {
+            let r = disk::report(project.clone()).await;
+            let (r, room) = tokio::task::spawn_blocking(move || {
+                let r = if tidy && disk::tidy(&r) > 0 { disk::Report { leftovers: r.leftovers.iter().map(|i| disk::Item { bytes: disk::size(&i.path), ..i.clone() }).collect(), ..r } } else { r };
+                let room = disk::room(Path::new(&r.path));
+                (r, room)
+            }).await.unwrap_or_default();
+            let word = {
+                let mut all = me.disks.lock().unwrap();
+                let d = all.entry(project).or_default();
+                let word = disk::word(&r, room, d.1);
+                // After a clean-up it may be told again.
+                d.1 = if word.is_some() { r.total() } else { d.1.min(r.total()) };
+                word
+            };
+            l.facts.lock().unwrap().extend(word);
+        });
+    }
+
+    /// Projects whose output may be cleared from the settings.
+    pub fn known_projects(&self) -> Vec<String> {
+        let mut all = self.settings().recent_projects;
+        for p in history::list().into_iter().map(|m| m.project) {
+            if !all.iter().any(|a| a.eq_ignore_ascii_case(&p)) {
+                all.push(p);
+            }
+        }
+        all.retain(|p| Path::new(p).is_dir());
+        all
     }
 
     async fn measure(self: &Arc<Self>, l: &Arc<Live>, project: &Path) {
@@ -1822,7 +2013,7 @@ impl Engine {
         let before = before.and_then(Result::ok);
         // With helpers, condensing and the name, which aren't in the entries.
         let cost = (l.peek(|s| s.meta.total.cost) - spent).max(0.0);
-        let pro = self.pro_turn.lock().unwrap().take();
+        let pro = self.pro_turn.lock().unwrap().remove(&l.id);
         self.push(l, &mut t, Entry::Turn { id: id("turn"), ts: now_ms(), ms: start.elapsed().as_millis() as u64, before, after, files, cost, no_undo, pro });
         l.with(|s| s.meta.unfinished = None);
         self.send_meta(l);
@@ -1864,6 +2055,10 @@ impl Engine {
             self.nudge(l, t, &format!("{news}\n\nThe app sends this because the command ended, not the user. If your work depends on it, go on with it. Otherwise tell the user the result in a sentence or two."));
             return true;
         }
+        {
+            let mut h = l.habits.lock().unwrap();
+            (h.unlisted, h.checked) = (0, false);
+        }
         let meta = l.session.lock().unwrap().meta.clone();
         let running = self.still_running(l);
         let mut note = if running.is_empty() { String::new() } else { format!("Background commands still running:\n{}", running.join("\n")) };
@@ -1887,6 +2082,9 @@ impl Engine {
         }
         if !first {
             note.push_str(score::section(&meta.score).trim_end());
+            if let Some(room) = self.filled(l) {
+                note.push_str(&format!("\n{room}"));
+            }
         }
         // A finished list belongs to the work before this message.
         if !meta.plan.is_empty() && meta.plan.iter().all(|p| p.status == "done") {
@@ -1933,10 +2131,6 @@ impl Engine {
         let (mut steps, mut reminded, mut calls_made) = (0, false, 0usize);
         // It was told that the conversation is about to be condensed.
         let mut warned = false;
-        // Steps since the task list was last sent.
-        let mut unlisted = 0;
-        // Long commands it waited for.
-        let mut waited = 0;
         let mut limits = request.to_string();
         let settings = self.settings();
         loop {
@@ -1946,8 +2140,14 @@ impl Engine {
                 l.night.lock().unwrap().long = true;
                 return Ok(());
             }
-            if steps > STEPS {
-                anyhow::bail!("This run reached {STEPS} steps. Send a message to go on.");
+            if steps > STEPS && t.helper.is_some() {
+                anyhow::bail!("This run reached {STEPS} steps.");
+            }
+            if steps > STEPS && !l.winding() {
+                // Long work is nothing bad, but it's time to look at the way as a whole.
+                steps = 1;
+                l.night.lock().unwrap().thought = Some(Instant::now());
+                self.nudge(l, t, STEP_BACK);
             }
             let (model_id, effort, context) = {
                 let s = l.session.lock().unwrap();
@@ -1965,6 +2165,7 @@ impl Engine {
             }
             // Only stopping breaks this off. A message from the user waits until the thought is complete.
             let reply = self.stream(l, t, &model, &effort, cancel).await?;
+            let begun = Instant::now();
             let stopped = reply.stopped;
             let calls = reply.calls.clone();
             let cut = reply.finish == "length";
@@ -1990,7 +2191,7 @@ impl Engine {
             });
             self.send_meta(l);
             if let Some(u) = &reply.pro {
-                self.note_pro_use(&model.id, u);
+                self.note_pro_use(&l.id, &model.id, u);
             }
 
             if calls.is_empty() {
@@ -2004,9 +2205,17 @@ impl Engine {
                     self.nudge(l, t, "Your message was cut off at the length limit. Continue exactly where it stopped.");
                     continue;
                 }
-                if !reminded && settings.final_check && t.helper.is_none() && !l.winding() {
+                // Its report comes last, and nobody asks it to write another one.
+                let over = { let n = l.night.lock().unwrap(); n.done || n.closing };
+                if !reminded && settings.final_check && t.helper.is_none() && !l.winding() && !over {
                     let left = self.errors_left(l, project, cancel).await;
                     if cancel.is_cancelled() {
+                        return Ok(());
+                    }
+                    if l.peek(|s| s.meta.away.is_some()) {
+                        // It is sent on anyway, and one message is enough.
+                        let noticed = self.unchecked(l, &left);
+                        l.night.lock().unwrap().noticed = noticed;
                         return Ok(());
                     }
                     if let Some(note) = self.final_check(l, &limits, calls_made, &left) {
@@ -2021,7 +2230,11 @@ impl Engine {
             calls_made += calls.len();
             let done = |s: &Session| s.meta.stages.iter().filter(|s| s.status == "done").count();
             let before = l.peek(done);
+            let ready = begun.elapsed();
             let results = self.clone().run_calls(l, t, &calls, cancel, project, looks_only).await;
+            // More than all of them together took.
+            let beside = (begun.elapsed() - ready).saturating_sub(Duration::from_millis(results.iter().map(|r| r.2).sum()));
+            let after = Instant::now();
             let (mut stuck, mut over) = (false, false);
             let (last, mut news) = (results.len() - 1, if t.helper.is_none() { self.late_news(l, project).await } else { String::new() });
             if t.helper.is_none() {
@@ -2029,7 +2242,11 @@ impl Engine {
                 if !ended.is_empty() {
                     news.push_str(&format!("\n\n[Ghost: {ended}]"));
                 }
-                unlisted = if calls.iter().any(|c| c.name == "plan") { 0 } else { unlisted + 1 };
+                let unlisted = {
+                    let mut h = l.habits.lock().unwrap();
+                    h.unlisted = if calls.iter().any(|c| c.name == "plan") { 0 } else { h.unlisted + 1 };
+                    h.unlisted
+                };
                 let open = l.peek(|s| s.meta.plan.iter().any(|p| p.status != "done"));
                 if let Some(hint) = list_hint(open, unlisted) {
                     news.push_str(hint);
@@ -2037,7 +2254,9 @@ impl Engine {
                 if let Some(hint) = l.with(|s| { s.meta.tick(true); road::drags(&mut s.meta.stages) }) {
                     news.push_str(&format!("\n\n[Ghost: {hint}]"));
                 }
+                let checked = after.elapsed();
                 self.look_after(l, project);
+                slow(&l.id, &[("before", ready), ("beside", beside), ("checks", checked), ("commits", after.elapsed() - checked)]);
                 for f in std::mem::take(&mut *l.facts.lock().unwrap()) {
                     news.push_str(&format!("\n\n[Ghost: {f}]"));
                 }
@@ -2047,17 +2266,26 @@ impl Engine {
                 // Left to itself it hardly ever thinks of its notes.
                 let full = !warned && reply.usage.input + reply.usage.output > room * 9 / 10;
                 warned |= full;
-                let when = if full { "the conversation will soon be condensed" } else if l.peek(done) > before { "a stage is finished" } else { "" };
+                let when = if full { "the conversation is nearly full. The app condenses it by itself in a while and you go on, so there's no need to hurry or to stop" } else if l.peek(done) > before { "a stage is finished" } else { "" };
+                // What it does with that is up to it.
+                let took = if when == "a stage is finished" { l.peek(|s| hours::stage_began(&s.entries).map(|from| hours::of(&s.entries, from))).filter(|h| h.worked() >= score::patience() / 6).map(|h| format!(" {}", h.line())).unwrap_or_default() } else { String::new() };
+                if !took.is_empty() && calls.iter().any(|c| c.name == "remember") {
+                    news.push_str(&format!("\n\n[Ghost: {when}.{took}]"));
+                }
                 if !when.is_empty() && !calls.iter().any(|c| c.name == "remember") {
-                    news.push_str(&format!("\n\n[Ghost: {when}. Did you learn something since your last note that will help in later work, or is one of your notes wrong or outdated now? Then use remember, together with your next call. If not, just go on.]"));
+                    news.push_str(&format!("\n\n[Ghost: {when}.{took} Did you learn something since your last note that will help in later work, or is one of your notes wrong or outdated now? Then use remember, together with your next call. If not, just go on.]"));
                 }
                 if let Some(note) = l.night.lock().unwrap().note.take() {
                     news.push_str(&note);
                 }
-                if results.iter().any(|(c, o, ms)| c.name == "shell" && *ms > 60_000 && o.view["background"].is_null()) {
-                    waited += 1;
-                    if waited % 8 == 1 {
-                        news.push_str("\n\n[Ghost: you waited more than a minute for that command. Start long ones with background: true and do the next part that doesn't depend on them meanwhile. You're told when they end.]");
+                if results.iter().any(|(c, o, ms)| c.name == "shell" && *ms > 60_000 && o.view["background"].is_null() && o.view["until"].is_null()) {
+                    let waited = {
+                        let mut h = l.habits.lock().unwrap();
+                        h.waited += 1;
+                        h.waited
+                    };
+                    if waited % 25 == 1 {
+                        news.push_str("\n\n[Ghost: you waited more than a minute for that command. Start long ones with background: true and do the next part that doesn't depend on them meanwhile. You're told when they end. To wait for something, let the app do it: until with shell, or wait with process.]");
                     }
                 }
                 let mut wind = l.wind.lock().unwrap();
@@ -2128,26 +2356,21 @@ impl Engine {
 
     /// One reminder before a turn ends, only when there's a concrete reason for it.
     fn final_check(&self, l: &Live, request: &str, calls: usize, errors: &str) -> Option<String> {
-        let unchecked = l.unchecked.lock().unwrap().clone();
         let open: Vec<String> = l.session.lock().unwrap().meta.plan.iter().filter(|p| p.status != "done").map(|p| p.text.clone()).collect();
-        let code = |p: &String| Path::new(p).extension().is_some_and(|e| !matches!(e.to_str(), Some("md" | "txt" | "log")));
-        let visual = |p: &String| Path::new(p).extension().is_some_and(|e| matches!(e.to_str(), Some("html" | "css" | "svg" | "svelte" | "tsx" | "jsx" | "vue")));
-        let files: Vec<&String> = unchecked.iter().filter(|p| code(p)).collect();
         let open = if calls > 0 { open } else { vec![] };
         // Between two stages, with nothing left on the list, it is easy to forget that the road goes on.
         let road = l.peek(|s| s.meta.stages.clone());
         let road = if calls > 0 && open.is_empty() && road::open(&road) { road::lines(&road) } else { String::new() };
-        if files.is_empty() && open.is_empty() && errors.is_empty() && road.is_empty() {
+        let found = self.unchecked(l, errors);
+        // What is still open and what they asked for, it was already told once since the user last wrote.
+        let known = std::mem::replace(&mut l.habits.lock().unwrap().checked, true);
+        if found.is_empty() && (known || open.is_empty() && road.is_empty()) {
             return None;
         }
-        l.checked();
-        let mut out = String::from("Automatic check from the app before you finish, not a message from the user.\n");
-        if !files.is_empty() {
-            let names = files.iter().take(8).map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
-            out.push_str(&format!("\n- You changed {names} and haven't run or looked at anything since. {}", if files.iter().any(|f| visual(f)) { "Look at the result with browser and fix what you see." } else { "Run the check that covers it." }));
-        }
-        if !errors.is_empty() {
-            out.push_str(&format!("\n- These errors weren't there before you started:\n\n{errors}\n"));
+        let mut out = format!("Automatic check from the app before you finish, not a message from the user.\n{found}");
+        if known {
+            out.push_str("\n\nFix that. If a check isn't possible, say so plainly. Then give the user your final answer in full, without mentioning this check: they don't see it.");
+            return Some(out);
         }
         if !open.is_empty() {
             out.push_str(&format!("\n- Open steps in your plan: {}. Finish them, or update the plan and say why they're left. If the user asked you to stop or pause, leave them open and just say where things stand.", open.iter().take(8).cloned().collect::<Vec<_>>().join("; ")));
@@ -2160,6 +2383,23 @@ impl Engine {
             clip(request.trim(), 4000)
         ));
         Some(out)
+    }
+
+    /// Files it changed without a look at the result, and mistakes that are new in them.
+    fn unchecked(&self, l: &Live, errors: &str) -> String {
+        let all = std::mem::take(&mut *l.unchecked.lock().unwrap());
+        let code = |p: &&String| Path::new(p).extension().is_some_and(|e| !matches!(e.to_str(), Some("md" | "txt" | "log")));
+        let visual = |p: &String| Path::new(p).extension().is_some_and(|e| matches!(e.to_str(), Some("html" | "css" | "svg" | "svelte" | "tsx" | "jsx" | "vue")));
+        let files: Vec<&String> = all.iter().filter(code).collect();
+        let mut out = String::new();
+        if !files.is_empty() {
+            let names = files.iter().take(8).map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+            out.push_str(&format!("\n- You changed {names} and haven't run or looked at anything since. {}", if files.iter().any(|f| visual(f)) { "Look at the result with browser and fix what you see." } else { "Run the check that covers it." }));
+        }
+        if !errors.is_empty() {
+            out.push_str(&format!("\n- These errors weren't there before you started:\n\n{errors}\n"));
+        }
+        out
     }
 
     // ---- errors after edits
@@ -2351,7 +2591,7 @@ impl Engine {
             c.live.session.lock().unwrap().meta.system,
             if looks_only { "You may look at anything but change nothing." } else { "You may change files, but only those your job needs." }
         );
-        let skip: &[&str] = if looks_only { &["agent", "ask", "plan", "edit", "write", "remember", "screen", "finish"] } else { &["agent", "ask", "plan", "remember", "screen", "finish"] };
+        let skip: &[&str] = if looks_only { &["agent", "ask", "plan", "edit", "write", "remember", "recall", "screen", "finish"] } else { &["agent", "ask", "plan", "remember", "recall", "screen", "finish"] };
         let defs = c.live.session.lock().unwrap().meta.tools.iter().filter(|t| !skip.contains(&t["function"]["name"].as_str().unwrap_or(""))).cloned().collect();
         let mut t = Track {
             entries: vec![Entry::User { id: id("msg"), ts: now_ms(), text: prompt.into(), images: vec![], files: vec![], context: format!("Project folder: {}", c.project.display()), auto: true, checkpoint: None }],
@@ -2692,23 +2932,30 @@ impl Engine {
         }
         let me = self.clone();
         tokio::spawn(async move {
-            let mut last: Vec<u8> = vec![];
+            let (mut last, mut pause) = (0, 110);
             while l.watching.load(Ordering::SeqCst) {
+                // Nobody sees it while the app is minimised.
+                if me.unseen.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    continue;
+                }
                 let chosen = *l.view.lock().unwrap();
                 let mut frame = match l.screen.get().filter(|_| chosen.is_none()) {
-                    Some(s) => s.frame(900_000.0).await.ok(),
+                    Some(s) => s.frame(900_000.0, last).await.ok(),
                     None => None,
                 };
                 let one = chosen.or_else(|| l.windows.lock().unwrap().first().map(|w| w.id));
                 if let (None, Some(id)) = (&frame, one) {
-                    frame = tokio::task::spawn_blocking(move || ghost_screen::hidden_frame(id, 900_000.0)).await.ok().and_then(Result::ok);
+                    frame = tokio::task::spawn_blocking(move || ghost_screen::hidden_frame(id, 900_000.0, last)).await.ok().and_then(Result::ok);
                 }
-                if let Some(f) = frame.filter(|f| *f != last) {
+                // A window in which nothing happens is looked at less often.
+                pause = (pause * 5 / 4).min(600);
+                if let Some((n, Some(f))) = frame {
                     use base64::Engine as _;
                     me.emit(&l.id, Kind::ScreenFrame { data: base64::engine::general_purpose::STANDARD.encode(&f) });
-                    last = f;
+                    (last, pause) = (n, 110);
                 }
-                tokio::time::sleep(Duration::from_millis(110)).await;
+                tokio::time::sleep(Duration::from_millis(pause)).await;
             }
         });
         Ok(())
@@ -2816,6 +3063,7 @@ impl Engine {
             let mut v = json!(x);
             v["connected"] = json!(s.usable(&x.id));
             v["own"] = json!(crate::services::find(&x.id).is_none());
+            v["trouble"] = json!(self.ailing.lock().unwrap().get(&x.id));
             v
         }).collect()
     }
@@ -2935,14 +3183,14 @@ impl Engine {
     }
 
     /// Keeps the cached plan current after a reply that carried the gateway's receipt, and adds the receipt to this turn's.
-    fn note_pro_use(&self, model_id: &str, u: &crate::pro::ProUse) {
+    fn note_pro_use(&self, session: &str, model_id: &str, u: &crate::pro::ProUse) {
         if !model_id.starts_with(&format!("{}:", crate::services::pro_id())) {
             return;
         }
         {
             let mut turn = self.pro_turn.lock().unwrap();
-            let cost = turn.as_ref().map_or(0.0, |t| t.cost_usd) + u.cost_usd;
-            *turn = Some(crate::pro::ProUse { cost_usd: cost, ..u.clone() });
+            let cost = turn.get(session).map_or(0.0, |t| t.cost_usd) + u.cost_usd;
+            turn.insert(session.into(), crate::pro::ProUse { cost_usd: cost, ..u.clone() });
         }
         let mut guard = self.pro.lock().unwrap();
         if let Some(me) = guard.as_mut() {
@@ -3122,6 +3370,12 @@ impl Engine {
         crate::account::avatar(&self.provider.http, url).await
     }
 
+    /// The account as it was last time, while somebody is signed in.
+    pub fn account_saved(&self) -> Option<crate::account::AccountView> {
+        self.account.lock().unwrap().as_ref()?;
+        crate::account::load_saved()
+    }
+
     /// The account and its plans as the gateway has them now; the last known copy when offline. `None` while signed out.
     pub async fn account_status(&self) -> anyhow::Result<Option<crate::account::AccountView>> {
         let Some(session) = self.account.lock().unwrap().clone() else { return Ok(None) };
@@ -3270,7 +3524,7 @@ fn save_image(session: &str, bytes: &[u8]) -> anyhow::Result<String> {
 fn list_hint(open: bool, steps: usize) -> Option<&'static str> {
     match (open, steps) {
         (false, 8) => Some("\n\n[Ghost: you've worked for a while and the user sees no task list. If more than about three steps are left, send one with plan, together with your next call.]"),
-        (true, n) if n > 0 && n % 40 == 0 => Some("\n\n[Ghost: the task list hasn't changed for a while. If it no longer shows what is done and what you're doing, update it with plan, together with your next call.]"),
+        (true, n) if n == 40 || n > 0 && n % 120 == 0 => Some("\n\n[Ghost: the task list hasn't changed for a while. If it no longer shows what is done and what you're doing, update it with plan, together with your next call.]"),
         _ => None,
     }
 }
@@ -3283,7 +3537,7 @@ mod tests {
         let tool = || Entry::Tool { id: "r".into(), ts: 0, call_id: "c".into(), name: "read".into(), ok: true, output: String::new(), images: vec![], view: json!({}), ms: 0 };
         let r = last_round(&[tool(), tool(), Entry::Error { id: "e".into(), ts: 0, text: "old".into() }, turn(3), tool(), turn(2)]);
         assert_eq!((r.calls, r.files, r.error), (1, 2, None));
-        let r = last_round(&[turn(1), Entry::Error { id: "e".into(), ts: 0, text: "This account has no usage left.".into() }, turn(0)]);
+        let r = last_round(&[turn(1), Entry::Error { id: "e".into(), ts: 0, text: "Your account at OpenAI has no credit left.".into() }, turn(0)]);
         assert!(r.calls == 0 && hopeless(&r.error.unwrap()) && !hopeless("The server is overloaded."));
         // Long enough for a plan's limit of five hours to pass.
         assert!((1..=16).map(|n: usize| REST[(n - 1).min(REST.len() - 1)]).sum::<u64>() > 5 * 3600);
@@ -3291,8 +3545,8 @@ mod tests {
 
     #[test]
     fn reminds_of_the_task_list_now_and_then() {
-        let at = |open| (1..=90).filter(|n| super::list_hint(open, *n).is_some()).collect::<Vec<_>>();
-        assert_eq!((at(false), at(true)), (vec![8], vec![40, 80]));
+        let at = |open| (1..=250).filter(|n| super::list_hint(open, *n).is_some()).collect::<Vec<_>>();
+        assert_eq!((at(false), at(true)), (vec![8], vec![40, 120, 240]));
     }
 
     use super::*;
