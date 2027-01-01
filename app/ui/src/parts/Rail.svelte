@@ -34,6 +34,12 @@
   </div>
   <!-- Below the four, so that these never move and none is pushed out of a low window. -->
   <div class="sub">{#key app.view}{#if app.view !== 'inbox'}<div class="wide"><Stages view={app.view} /></div>{/if}{/key}</div>
+  {#if !app.pro}
+    <button class="promo" aria-label="PullPatrol Pro: see plans" title="PullPatrol Pro: DeepSeek V4.1 Flash 1214 included, from $20 a month" onclick={() => (app.sheet = 'plans')}>
+      <span class="spark" aria-hidden="true"><Icon name="bolt" size={13} /></span><b class="wide">PullPatrol Pro</b>
+      <small class="wide">DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20.</small><span class="wide go">See plans</span>
+    </button>
+  {/if}
   {#if app.acct}
     {@const u = app.acct.user}
     {@const face = app.pic(u.picture)}
@@ -68,5 +74,8 @@
   .who { flex: 1; min-width: 0; line-height: 1.25; } .who b, .who small { display: block; } .who b { font-weight: 600; } .who small { color: var(--faint); font-weight: 400; font-size: 0.84em; }
   .me .out { width: 24px; height: 24px; }
   .sign { color: var(--accent); }
-  @container shell (max-width: 77em) { .wide { display: none; } .repo, .item { justify-content: center; padding: 0; } .repo { border: 0; height: 36px; } .item { position: relative; } .item.on { background: var(--press); } .turn, .dot { position: absolute; top: 2px; right: 0; transform: scale(0.85); } .me { justify-content: center; padding: 4px; border-color: transparent; background: none; } .me .face { width: 28px; height: 28px; } }
+  .promo { display: grid; grid-template-columns: auto 1fr; gap: 2px 9px; flex: none; margin: 6px 0 4px; padding: 9px 10px; text-align: left; border: 1px solid color-mix(in srgb, var(--brand) 38%, var(--line)); border-radius: 10px; background: linear-gradient(160deg, color-mix(in srgb, var(--brand) 11%, transparent), transparent 70%), var(--raise); }
+  .promo:hover { border-color: var(--brand); } .spark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: var(--brand); color: #fff; } .promo b { line-height: 22px; font-weight: 600; }
+  .promo small { grid-column: span 2; color: var(--soft); font-size: 0.9em; line-height: 1.38; } .go { grid-column: span 2; font-weight: 550; font-size: 0.93em; color: var(--accent); } .promo:hover .go { text-decoration: underline; text-underline-offset: 3px; }
+  @container shell (max-width: 77em) { .wide { display: none; } .repo, .item { justify-content: center; padding: 0; } .repo { border: 0; height: 36px; } .item { position: relative; } .item.on { background: var(--press); } .turn, .dot { position: absolute; top: 2px; right: 0; transform: scale(0.85); } .me { justify-content: center; padding: 4px; border-color: transparent; background: none; } .me .face { width: 28px; height: 28px; } .promo { grid-template-columns: auto; justify-content: center; padding: 6px 0; } .promo .wide { display: none; } }
 </style>

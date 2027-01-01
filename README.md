@@ -55,7 +55,7 @@ Some signs are found by plain code, before any AI: downloads that run at once, s
 
 ## Decide fast
 
-**Approve**, **Request changes**, **Comment**, **Decline** and **Merge** are always at the bottom, and each has a key. The text for the author is already written, with remarks on the right lines. All remarks are ticked, and marked if the AI wasn't certain. You read it, change it, take out what you don't want, and send it. Nothing is ever posted without your click.
+**Approve**, **Request changes**, **Comment**, **Decline** and **Merge** are always at the bottom, and each has a key. The text for the author is already written, with remarks on the right lines. All remarks are ticked, and marked if the AI wasn't certain. You read it, change it, take out what you don't want, and send it. Nothing is ever posted without your click. What you take out is remembered: small remarks of the same kind are left out the next time, never blockers and never anything about safety. The settings list what it learned.
 
 Click the plus sign next to a line to write a remark of your own, with other code if you like. The author can take suggested code over with one click, yours and the AI's. What you type is kept until you send it, also after closing the app.
 

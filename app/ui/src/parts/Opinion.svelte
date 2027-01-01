@@ -48,6 +48,8 @@
 </div>
 {#if r.state === 'running'}<p class="faint now pulse" role="status">{r.step}{r.step.startsWith('Fetching') && app.fetching[r.repo] ? `, ${app.fetching[r.repo]}` : ''}</p>{/if}
 
+{#if r.light && r.state !== 'running'}<p class="faint now">A short review, because the change is small. You can switch that off in the settings.</p>{/if}
+
 {#if r.since && r.state !== 'running'}
   <section class="since">
     <h3>Since the last review{#if r.earlier.length}<span class="solved" class:ok={solved === r.earlier.length}>{solved} of {r.earlier.length} solved</span>{/if}</h3>

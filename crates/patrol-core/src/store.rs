@@ -49,6 +49,8 @@ pub struct Choices {
     pub drop_branch: bool,
     /// A review waits while the project's own checks run, and doesn't start if they fail.
     pub wait_checks: bool,
+    /// Small changes without warning signs get a review with fewer steps.
+    pub light: bool,
 }
 
 /// What the user has set for one repository.
@@ -61,11 +63,13 @@ pub struct Own {
     pub auto: bool,
     /// When that was switched on. What is older waits for a click.
     pub since: i64,
+    /// Remarks the user took out when they sent a review, the newest last.
+    pub left: Vec<crate::review::Left>,
 }
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: false, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, update_minutes: 5, space: 5, drop_branch: true, wait_checks: true }
+        Self { review_model: String::new(), work_model: String::new(), reviews: 2, agents: 2, self_review: true, send_back: true, assign: true, tell_issue: false, signature: false, pictures: true, language: String::new(), limit: 0.0, watch: 5, notify: true, updates: true, update_minutes: 5, space: 5, drop_branch: true, light: false, wait_checks: true }
     }
 }
 

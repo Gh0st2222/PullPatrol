@@ -35,7 +35,7 @@ fn slug(s: &str) -> Res<Slug> {
 pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         boot, ready, quit, running, update_check, update_get, update_run, account, sign_in_start, sign_in_poll, my_repos, add_repo, open_repo, refresh_repo, remove_repo, pulls, issues, opinions, pull, pull_diff, issue, review, triage, stop, reply, merge, comment, close_issue, reopen, label, assign, claim, work_diff, work_log,
-        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, idle_checks, start_checks, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media,
+        send_back, go_on, push_more, work_page, answer, trust, open_pull, discard, inbox, put_aside, look_now, search, pull_since, talk, ask, forget_talk, set_own, forbid, unlearn, draft, storage, clean, spending, savings, queue_move, queue_drop, queue_now, queue_pause, overlaps, idle_checks, start_checks, teams, team_doors, team_make, team_join, team_repos, team_leave, team_members, team_invite, hand_over, put_down, choices, prefer, services, connect, disconnect, models, take_from_ghost, open_link, open_folder, save_media,
         pro_begin, pro_poll, pro_pair_begin, pro_pair_redeem, pro_status, pro_plans, pro_portal, pro_revoke, pro_disconnect,
         account_status, account_start, account_poll, account_checkout, account_logout, account_github, account_avatar
     ]
@@ -536,6 +536,12 @@ async fn set_own(app: State<'_, App>, repo: String, own: Own) -> Res<Value> {
 #[tauri::command]
 async fn forbid(app: State<'_, App>, repo: String, command: String) -> Res<Value> {
     app.patrol.forbid(&repo, &command).map_err(e)?;
+    Ok(settings(&app.patrol))
+}
+/// Lets remarks through again that the user used to leave out.
+#[tauri::command]
+async fn unlearn(app: State<'_, App>, repo: String, id: String) -> Res<Value> {
+    app.patrol.unlearn(&repo, &id).map_err(e)?;
     Ok(settings(&app.patrol))
 }
 #[tauri::command]

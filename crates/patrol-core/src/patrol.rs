@@ -166,6 +166,8 @@ pub struct Reply {
     pub head: String,
     /// The branch it goes into.
     pub base: String,
+    /// Ids of the findings they took out.
+    pub left: Vec<String>,
 }
 
 const SIGNED: &str = "\n\n<sub>Written with the help of an AI in <a href=\"https://github.com/Gh0st2222/PullPatrol\">PullPatrol</a></sub>";
@@ -306,12 +308,39 @@ impl Patrol {
         let mut b = self.book.lock().unwrap();
         // Only what comes after the switch is reviewed by itself. Nobody wants to pay for a hundred old ones.
         own.since = match b.own.get(repo) { _ if !own.auto => 0, Some(o) if o.auto => o.since, _ => now_ms() };
+        // What was learned isn't changed from here, because something may have been sent meanwhile.
+        own.left = b.own.get(repo).map(|o| o.left.clone()).unwrap_or_default();
         b.own.insert(repo.into(), own);
+        b.save()
+    }
+    /// Remembers what the user took out of a review, if they sent the rest of it. Somebody who sends no remarks at all says nothing about single ones.
+    fn learn(&self, repo: &str, number: u64, r: &Reply) {
+        if r.left.is_empty() || r.remarks.is_empty() {
+            return;
+        }
+        let Some(rev) = self.review_of(repo, number).filter(|x| x.head == r.head) else { return };
+        let mut b = self.book.lock().unwrap();
+        let own = b.own.entry(repo.into()).or_default();
+        for l in rev.findings.iter().filter(|f| r.left.contains(&f.id)).filter_map(review::Left::of) {
+            own.left.retain(|o| o.title != l.title);
+            own.left.push(l);
+        }
+        let many = own.left.len().saturating_sub(review::LEFT);
+        own.left.drain(..many);
+        let _ = b.save();
+    }
+    /// Such remarks are welcome again. An empty id means all of them.
+    pub fn unlearn(&self, repo: &str, id: &str) -> anyhow::Result<()> {
+        let mut b = self.book.lock().unwrap();
+        if let Some(o) = b.own.get_mut(repo) {
+            o.left.retain(|l| !id.is_empty() && l.id != id);
+        }
         b.save()
     }
     fn house(&self, repo: &str) -> House {
         let b = self.book.lock().unwrap();
-        House { instructions: b.own.get(repo).map(|o| o.instructions.clone()).unwrap_or_default(), language: b.choices.language.clone() }
+        let own = b.own.get(repo).cloned().unwrap_or_default();
+        House { instructions: own.instructions, language: b.choices.language.clone(), left: own.left }
     }
 
     /// Commands agents may run without asking, by repository.
@@ -1006,7 +1035,7 @@ impl Patrol {
         let pictures = if see { media::for_model(&page.html, slug).await } else { vec![] };
         let p = page.pull;
         let passed = page.checks.iter().filter(|c| c.state == "ok").map(|c| c.name.clone()).collect();
-        Material { passed, title: p.title, description: page.text, author: p.author, newcomer: p.newcomer, said: page.said, closes: page.closes, failing: page.checks.into_iter().filter(|c| c.state == "bad").map(|c| c.name).collect(), pictures, wish: wish.into(), house: self.house(&slug.to_string()), before: None }
+        Material { passed, title: p.title, description: page.text, author: p.author, newcomer: p.newcomer, said: page.said, closes: page.closes, failing: page.checks.into_iter().filter(|c| c.state == "bad").map(|c| c.name).collect(), pictures, wish: wish.into(), house: self.house(&slug.to_string()), light: self.choices().light, before: None }
     }
 
     // ---- questions
@@ -1304,6 +1333,7 @@ impl Patrol {
             passed: vec![],
             pictures: vec![],
             house: self.house(&w.repo),
+            light: self.choices().light,
             wish: format!("An AI agent wrote this. Its report may claim more than is true. These commands really ran:\n{}", w.ran.iter().rev().take(25).rev().map(|r| format!("- {} ({})", ghost_core::util::clip(r.command.lines().next().unwrap_or(""), 160), if r.ok { "worked" } else { "failed" })).collect::<Vec<_>>().join("\n")),
             before: None,
         };
@@ -1982,6 +2012,7 @@ impl Patrol {
         }
         let files = if r.remarks.is_empty() { Arc::new(Change { base: String::new(), files: vec![] }) } else { self.pull_diff(slug, number, &r.base, &r.head).await? };
         let url = post::review(slug, number, &r.head, r.choice, &body, &r.remarks, &files.files).await?;
+        self.learn(&slug.to_string(), number, &r);
         self.note_sent(slug, number, match r.choice { Choice::Approve => "approved", Choice::RequestChanges => "changes", _ => "commented" }, &url);
         Ok(url)
     }

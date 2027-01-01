@@ -4,11 +4,14 @@ export const options = { choices: { reviews: 8, agents: 8 }, limit: 260 };
 export default async (t) => {
   const dialog = '[aria-label="PullPatrol Pro plans"]';
 
-  // 0. The PullPatrol Pro line sits at the top of the details area, with only See plans — it cannot be closed.
-  const promoText = await t.js("document.querySelector('.detail > .promo')?.innerText ?? ''");
-  const promoButtons = await t.js("[...document.querySelectorAll('.detail > .promo button')].map(b => b.textContent.trim())");
-  t.check('the PullPatrol Pro line sits at the top with only See plans — no close button', promoText.includes('PullPatrol Pro — DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20.') && JSON.stringify(promoButtons) === JSON.stringify(['See plans']), JSON.stringify({ promoText, promoButtons }));
+  // 0. The PullPatrol Pro card sits in the rail above the account. One click leads to the plans, and it can't be closed.
+  const promoText = await t.js("document.querySelector('nav > .promo')?.innerText ?? ''");
+  const promoShows = await t.js("document.querySelectorAll('.promo').length === 1 && !document.querySelector('.promo button') && document.querySelector('.promo').nextElementSibling.matches('.me, .sign')");
+  t.check('the PullPatrol Pro card sits above the account and has no close button', promoShows && promoText.includes('DeepSeek V4.1 Flash 1214 included, about $110+ of AI a month, from $20.') && promoText.includes('See plans'), JSON.stringify({ promoText, promoShows }));
   await t.shot('p0-home');
+  await t.size(900, 640); await t.sleep(300); await t.shot('p0-narrow');
+  t.check('a narrow window still shows it', await t.js("(() => { const b = document.querySelector('.promo').getBoundingClientRect(); return b.height > 20 && b.width > 20 && b.bottom <= innerHeight; })()"));
+  await t.size(1360, 860); await t.sleep(200);
 
   // 1. Before any plan: the plans sheet, like other AI services.
   await t.click('Settings', 'nav .item'); await t.sees('AI services'); await t.sleep(500);
@@ -50,7 +53,7 @@ export default async (t) => {
   const bars = await t.js("[...document.querySelectorAll('.procard .pbar')].map(e => e.innerText).join(' | ')");
   t.check('three bars are shown as percentages', bars.includes('5 hours') && bars.includes('Week') && bars.includes('Month') && bars.includes('3% used') && bars.includes('4% used'), bars);
   t.check('the plan limits are shown', card.includes('Renews') && card.includes('2 reviews + 2 agents at once') && card.includes('15 auto-review repositories') && card.includes('2 computers'), card);
-  t.check('the PullPatrol Pro line goes away once a plan is connected', !(await t.js("!!document.querySelector('.detail > .promo')")));
+  t.check('the PullPatrol Pro line goes away once a plan is connected', !(await t.js("!!document.querySelector('nav > .promo')")));
   await t.shot('p4-plan');
 
   await t.click('Add a device', '.procard button');

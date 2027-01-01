@@ -22,6 +22,7 @@
   type Flip = [keyof Choices, string, string];
   const work: Flip[] = [
     ['wait_checks', 'Wait for the checks of the project', 'A review starts when they pass, and not at all by itself when they fail. You can always start it at once'],
+    ['light', 'Shorter reviews for small changes', 'At most three files and 80 lines, with no warning sign. The same three reviewers, with about half of the steps. A subtle mistake is a little easier to miss'],
     ['self_review', "Review the agents' work", 'The three reviewers look at every fix before you do'],
     ['send_back', 'Send blockers back once', 'The agent gets one round to repair what the reviewers confirmed'],
     ['pictures', 'Show pictures to the AI', 'From descriptions, if the model can see'],
@@ -37,7 +38,7 @@
 
   const languages = ['Deutsch', 'Español', 'Français', 'Italiano', 'Nederlands', 'Polski', 'Português', 'Türkçe', 'Українська', '日本語', '한국어', '中文'];
   let other = $state(false);
-  const own = $derived(s.own[app.name] ?? { instructions: '', auto: false, since: 0 }), rights = $derived(s.allowed[app.name] ?? []);
+  const own = $derived(s.own[app.name] ?? { instructions: '', auto: false, since: 0, left: [] }), rights = $derived(s.allowed[app.name] ?? []);
   let rule = $state(''), was = '';
   $effect(() => { if (was !== app.name) { was = app.name; rule = own.instructions; } });
   // What was typed counts, also when the window is closed right away.
@@ -118,6 +119,9 @@
         <p class="faint">Reviewers and agents get this on top of the project's own rules. It stays on this computer.</p>
         <button class="check" role="switch" aria-checked={own.auto} onclick={() => app.own({ auto: !own.auto })}><i class="sw" class:on={own.auto}></i><span>Review new pull requests by itself<small>From now on, while PullPatrol is open. This costs what a review costs. Nothing is posted without you</small></span></button>
         {#if own.auto && !c.watch}<p class="mid">This needs regular looks at GitHub, and they are switched off under Notifications.</p>{/if}
+        {#if own.left.length}<h3>Remarks you leave out</h3>
+          <p class="faint">You took these out when you sent a review. The lead drops small findings of the same kind, and shows you that it did. Blockers and anything about safety are never left out.</p>
+          <div class="lefts">{#each [...own.left].reverse() as l (l.id)}<div class="right"><span class="select" title={l.explain}>{l.title}</span><button class="btn small" aria-label="Show remarks like “{l.title}” again" onclick={async () => app.take(await app.do<Settings>('unlearn', { repo: app.name, id: l.id }))}>Show again</button></div>{/each}</div>{/if}
         <h3>Commands agents may always run here</h3>
         {#each rights as r (r)}<div class="right"><code class="select">{r}</code><button class="btn small" onclick={async () => app.take(await app.do<Settings>('forbid', { repo: app.name, command: r }))}>Ask again</button></div>
         {:else}<p class="faint">None yet. When an agent asks for a command, you can allow it for good, and it appears here.</p>{/each}
@@ -183,7 +187,7 @@
   label, .line { display: flex; align-items: center; gap: 14px; margin-top: 8px; } label > span, .line > span { flex: 0 0 14.3em; } .line > :global(.field) { max-width: 420px; flex: 1; } label.tall { display: grid; gap: 6px; } label > input.field:not(.few) { max-width: 380px; } .now > .acts { margin: 13px 0 15px; } .few { width: 82px; flex: none; } .check { width: 100%; margin-top: 5px; } p { margin-top: 8px; max-width: 66ch; }
   .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; } .seg button { height: 30px; padding: 0 16px; color: var(--soft); } .seg .on { background: var(--press); color: var(--text); font-weight: 550; }
   .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 18px; } .keys kbd { display: inline-block; min-width: 26px; text-align: center; margin-right: 10px; } .foot { margin-top: 26px; }
-  .right { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); } .right code { overflow-wrap: anywhere; }
+  .lefts { margin-top: 9px; max-height: 260px; overflow: auto; } .right { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); } .right code { overflow-wrap: anywhere; }
   .sums { display: flex; gap: 40px; margin-bottom: 13px; } .sums small { display: block; color: var(--faint); } .sums b, .big { font-size: 1.45em; font-weight: 600; font-variant-numeric: tabular-nums; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 34px; } table { border-collapse: collapse; width: 100%; table-layout: fixed; align-self: start; } td { padding: 5px 0; border-top: 1px solid var(--line); color: var(--soft); } td:last-child { text-align: right; width: 92px; font-variant-numeric: tabular-nums; }
   .less { max-width: 420px; }

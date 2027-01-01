@@ -1,5 +1,16 @@
 # Changes
 
+## 0.3.6
+
+- **It learns what you leave out.** When you send a review and take a remark out of it, the lead hears about that the next time, and drops small findings of the same kind. You still see them under the dropped ones, with the reason. Blockers and anything about safety are never learned away. Settings, under the name of the repository, lists what it learned, and one click makes a remark welcome again.
+- **Shorter reviews for small changes**, if you want them: at most three files and 80 lines, with no warning sign. The same three reviewers and the lead, with about half of the steps. Off until you switch it on in Settings → Reviews and agents.
+- **Agents wait in one step.** An agent that waits for a server, a build or a line in a log does so with one command instead of asking again and again, which saves time and money. A long job no longer ends because of a pause.
+- **Agents find what was condensed.** When a long conversation was shortened, the agent can look up the exact words from before instead of finding them out again.
+- An edit of several places no longer fails as a whole because one of them changes nothing, and old build output no longer fills the folder of an agent without a word.
+- AI services are asked at the same time instead of one after the other, and the models of the last time are there at once. One that doesn't answer no longer holds up the rest.
+- Settings and conversations are written so that a power cut can't leave an empty file.
+- PullPatrol Pro has its place in the rail, above your account.
+
 ## 0.3.5
 
 - **One GitHub login.** The GitHub sign-in PullPatrol uses for repositories and the PullPatrol Pro account are the same login: when GitHub is already signed in, the account links by itself — no browser and no second sign-in. Finishing a GitHub sign-in on the Welcome page links the account at once.

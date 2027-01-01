@@ -46,7 +46,7 @@
     const remarks = [...rows.filter((x) => x.on).map((x) => ({ path: x.from!.path, line: x.from!.line, end: x.from!.end, old: false, text: x.text, replace: x.replace })), ...own.filter((x) => x.on).map(({ on, ...x }) => $state.snapshot(x))];
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('reply', { repo: app.name, number: p.number, reply: { choice, body, remarks, head: p.head, base: p.base } });
+      await invoke('reply', { repo: app.name, number: p.number, reply: { choice, body, remarks, head: p.head, base: p.base, left: rows.filter((x) => !x.on).map((x) => x.id) } });
       const number = p.number;
       // The other decisions are no longer open, so their texts go too.
       for (const c of Object.keys(words)) app.keep(`${c}:${app.name}#${number}`, null);

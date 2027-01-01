@@ -276,7 +276,7 @@ class App {
     document.documentElement.dataset.theme = day ? 'day' : 'night';
   }
   settle(page: SettingsPage) { this.page_of = page; this.sheet = 'settings'; }
-  async own(change: Partial<Own>) { this.take(await this.do<Settings>('set_own', { repo: this.name, own: { instructions: '', auto: false, since: 0, ...$state.snapshot(this.settings?.own[this.name] ?? {}), ...change } })); }
+  async own(change: Partial<Own>) { this.take(await this.do<Settings>('set_own', { repo: this.name, own: { instructions: '', auto: false, since: 0, left: [], ...$state.snapshot(this.settings?.own[this.name] ?? {}), ...change } })); }
 
   private saving: Record<string, ReturnType<typeof setTimeout>> = {};
   /** Keeps an unsent text. Null forgets it. */
