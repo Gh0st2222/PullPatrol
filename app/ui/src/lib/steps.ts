@@ -23,7 +23,7 @@ export function label(name: string, a: any, r?: Entry, running = false): Label {
     case 'edit': return { icon: 'pencil', verb: failed ? "Couldn't edit" : t('Edited', 'Editing'), what: a.path ?? '' };
     case 'write': return { icon: 'pencil', verb: t(r?.view?.created ? 'Created' : 'Wrote', 'Writing'), what: a.path ?? '' };
     case 'shell': return { icon: 'terminal', verb: a.about || t('Ran a command', 'Running a command'), what: '' };
-    case 'process': return { icon: 'terminal', verb: t('Checked a background command', 'Watching a background command'), what: '' };
+    case 'process': return { icon: 'terminal', verb: a.action === 'wait' ? t('Waited for a background command', 'Waiting for a background command') : t('Checked a background command', 'Watching a background command'), what: '' };
     case 'plan': return { icon: 'list', verb: 'Updated the plan', what: '' };
     case 'ask': return { icon: 'question', verb: t('Asked you', 'Asking you'), what: a.question ?? '' };
     case 'agent': return { icon: 'split', verb: t('Helper finished', 'Helper working'), what: a.title ?? '' };
@@ -32,6 +32,7 @@ export function label(name: string, a: any, r?: Entry, running = false): Label {
     case 'search': return { icon: 'globe', verb: t('Searched the web for', 'Searching the web for'), what: a.query ?? '' };
     case 'browser': return { icon: 'globe', verb: 'Used its browser', what: a.url ? host(a.url) : '' };
     case 'screen': return { icon: 'window', verb: 'Used a program', what: '' };
+    case 'recall': return { icon: 'search', verb: t('Looked back in its work', 'Looking back in its work'), what: a.find ? `for "${a.find}"` : '' };
     case 'remember': return { icon: 'bookmark', verb: 'Made a note', what: a.note ?? '' };
   }
   return { icon: 'plug', verb: name.replace(/^mcp__/, '').replace(/__/g, ' '), what: '' };
